@@ -1,5 +1,8 @@
 <div class="page-head">
-  <h1>Support</h1>
+  <div>
+    <h1>Support</h1>
+    <p class="page-sub">Help requests and troubleshooting notes for every product.</p>
+  </div>
   <div class="filters tabs-row" role="tablist" aria-label="Support sections">
     <button type="button" role="tab" class="chip-btn" [class.on]="tab() === 'apps'" [attr.aria-selected]="tab() === 'apps'" (click)="setTab('apps')">
       In the apps@if (appsWaiting()) { ({{ appsWaiting() }}) }

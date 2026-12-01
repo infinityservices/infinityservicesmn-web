@@ -1,5 +1,8 @@
 <div class="page-head">
-  <h1>Dashboard</h1>
+  <div>
+    <h1>Dashboard</h1>
+    <p class="page-sub">Leads, jobs, billing and support at a glance.</p>
+  </div>
 </div>
 
 @if (error()) {
@@ -9,30 +12,42 @@
 @if (!loading()) {
   <div class="stats">
     <a class="stat" routerLink="/admin/leads">
-      <div class="label">New leads</div>
-      <div class="value">{{ newLeads().length }}</div>
-      <div class="sub">{{ leads().length }} total</div>
+      <span class="stat-icon"><app-admin-icon name="leads" /></span>
+      <div>
+        <div class="label">New leads</div>
+        <div class="value">{{ newLeads().length }}</div>
+        <div class="sub">{{ leads().length }} total</div>
+      </div>
     </a>
     <a class="stat" routerLink="/admin/projects" [class.warn]="activeProjects().length > jobLimit">
-      <div class="label">Active jobs</div>
-      <div class="value">{{ activeProjects().length }} / {{ jobLimit }}</div>
-      <div class="sub">
-        @if (activeProjects().length >= jobLimit) {
-          At capacity
-        } @else {
-          Room for {{ jobLimit - activeProjects().length }} more
-        }
+      <span class="stat-icon"><app-admin-icon name="projects" /></span>
+      <div>
+        <div class="label">Active jobs</div>
+        <div class="value">{{ activeProjects().length }} / {{ jobLimit }}</div>
+        <div class="sub">
+          @if (activeProjects().length >= jobLimit) {
+            At capacity
+          } @else {
+            Room for {{ jobLimit - activeProjects().length }} more
+          }
+        </div>
       </div>
     </a>
     <a class="stat" routerLink="/admin/billing" [class.warn]="overdueCount() > 0">
-      <div class="label">Unpaid invoices</div>
-      <div class="value">{{ unpaidTotal() | currency: 'USD' : 'symbol' : '1.0-0' }}</div>
-      <div class="sub">{{ unpaid().length }} open, {{ overdueCount() }} overdue</div>
+      <span class="stat-icon"><app-admin-icon name="billing" /></span>
+      <div>
+        <div class="label">Unpaid invoices</div>
+        <div class="value">{{ unpaidTotal() | currency: 'USD' : 'symbol' : '1.0-0' }}</div>
+        <div class="sub">{{ unpaid().length }} open, {{ overdueCount() }} overdue</div>
+      </div>
     </a>
     <a class="stat" routerLink="/admin/billing">
-      <div class="label">Support plans</div>
-      <div class="value">{{ monthlySupport() | currency: 'USD' : 'symbol' : '1.0-0' }}</div>
-      <div class="sub">per month, {{ activeSubs().length }} active</div>
+      <span class="stat-icon"><app-admin-icon name="support" /></span>
+      <div>
+        <div class="label">Support plans</div>
+        <div class="value">{{ monthlySupport() | currency: 'USD' : 'symbol' : '1.0-0' }}</div>
+        <div class="sub">per month, {{ activeSubs().length }} active</div>
+      </div>
     </a>
   </div>
 
@@ -97,12 +112,16 @@
           @for (t of openTickets().slice(0, 6); track t.id) {
             <tr>
               <td>
-                <a routerLink="/admin/support" [queryParams]="{ open: t.id }">#{{ t.number }} {{ t.subject }}</a>
+                <a routerLink="/admin/support" [queryParams]="{ open: t.id }"
+                  >#{{ t.number }} {{ t.subject }}</a
+                >
                 <div class="muted">{{ productLabel(t.product) }} · {{ t.name }}</div>
               </td>
               <td class="num">
                 @if (t.priority === 'urgent' || t.priority === 'high') {
-                  <span [class]="'badge ' + (t.priority === 'urgent' ? 'red' : 'amber')">{{ t.priority }}</span>
+                  <span [class]="'badge ' + (t.priority === 'urgent' ? 'red' : 'amber')">{{
+                    t.priority
+                  }}</span>
                 }
                 <div class="muted">{{ t.created_at | date: 'MMM d' }}</div>
               </td>
@@ -116,19 +135,26 @@
   <section class="card">
     <h2>Support hours this month</h2>
     @if (supportUsage().length === 0) {
-      <p class="empty">No clients on a support plan yet. Set a plan on a client's page to track their hours here.</p>
+      <p class="empty">
+        No clients on a support plan yet. Set a plan on a client's page to track their hours here.
+      </p>
     } @else {
       <table class="a-table">
         <tbody>
           @for (row of supportUsage(); track row.client.id) {
             <tr>
               <td>
-                <a [routerLink]="['/admin/clients', row.client.id]">{{ row.client.business || row.client.name }}</a>
+                <a [routerLink]="['/admin/clients', row.client.id]">{{
+                  row.client.business || row.client.name
+                }}</a>
               </td>
               <td style="width: 45%">
                 <div class="usage-bar">
                   <div
-                    [class]="'usage-fill ' + (row.usage.ratio > 1 ? 'over' : row.usage.ratio >= 0.8 ? 'near' : '')"
+                    [class]="
+                      'usage-fill ' +
+                      (row.usage.ratio > 1 ? 'over' : row.usage.ratio >= 0.8 ? 'near' : '')
+                    "
                     [style.width.%]="row.usage.ratio * 100 > 100 ? 100 : row.usage.ratio * 100"
                   ></div>
                 </div>

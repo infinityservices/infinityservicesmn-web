@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { productLabel } from '../../shared/support-products';
 import { AdminDataService } from '../admin-data.service';
+import { AdminIconComponent } from '../shell/admin-icon';
 import {
   ACTIVE_JOB_LIMIT,
   Client,
@@ -25,7 +26,7 @@ import {
 @Component({
   selector: 'app-admin-dashboard',
   standalone: true,
-  imports: [RouterLink, CurrencyPipe, DatePipe],
+  imports: [RouterLink, CurrencyPipe, DatePipe, AdminIconComponent],
   templateUrl: './dashboard.component.html',
 })
 export class DashboardComponent implements OnInit {

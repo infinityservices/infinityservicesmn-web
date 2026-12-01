@@ -1,5 +1,8 @@
 <div class="page-head">
-  <h1>Website analytics</h1>
+  <div>
+    <h1>Website analytics</h1>
+    <p class="page-sub">Visits to infinityservicesmn.com, counted without cookies.</p>
+  </div>
   <div class="filters" role="group" aria-label="Date range" style="margin-bottom: 0">
     @for (r of ranges; track r.days) {
       <button type="button" class="chip-btn" [class.on]="days() === r.days" (click)="setRange(r.days)">
