@@ -30,6 +30,7 @@ export async function assertAdmin(
   supabaseUrl: string,
   publishableKey: string,
   fetchImpl: typeof fetch = fetch,
+  refusal = 'Only the admin can create invoices.',
 ): Promise<void> {
   if (!accessToken) throw new HttpError(401, 'Sign in first.');
   const res = await fetchImpl(`${supabaseUrl}/rest/v1/rpc/am_i_admin`, {
@@ -42,7 +43,7 @@ export async function assertAdmin(
     body: '{}',
   });
   if (!res.ok || (await res.json().catch(() => false)) !== true) {
-    throw new HttpError(403, 'Only the admin can create invoices.');
+    throw new HttpError(403, refusal);
   }
 }
 

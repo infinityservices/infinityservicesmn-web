@@ -28,6 +28,11 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/contact/contact.component').then((m) => m.ContactComponent),
   },
   {
+    path: 'support',
+    title: 'Get help | Infinity Services',
+    loadComponent: () => import('./pages/support/support.component').then((m) => m.SupportComponent),
+  },
+  {
     path: 'legal',
     title: 'Legal | Infinity Services',
     loadComponent: () => import('./pages/legal/legal.component').then((m) => m.LegalComponent),

@@ -20,6 +20,15 @@
     </nav>
     <div class="admin-user">
       <span class="muted">{{ email() }}</span>
+      <button
+        type="button"
+        class="a-btn ghost theme-btn"
+        (click)="theme.toggle()"
+        [attr.aria-label]="theme.theme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
+        [title]="theme.theme() === 'dark' ? 'Light mode' : 'Dark mode'"
+      >
+        {{ theme.theme() === 'dark' ? '☀' : '☾' }}
+      </button>
       <button type="button" class="a-btn ghost" (click)="signOut()">Sign out</button>
     </div>
   </header>

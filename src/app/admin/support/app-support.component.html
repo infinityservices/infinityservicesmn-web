@@ -1,0 +1,116 @@
+@for (l of problems(); track l.app) {
+  <div class="error-box">Could not reach {{ l.name }}: {{ l.error }}</div>
+}
+@if (unconfigured().length) {
+  <p class="muted setup-note">
+    Not connected yet: @for (l of unconfigured(); track l.app) {<strong>{{ l.name }}</strong>@if (!$last) {, }}.
+    Set its bridge URL and secret in Vercel to see its support here.
+  </p>
+}
+
+<div class="filters" role="group" aria-label="Filter app support">
+  <button type="button" class="chip-btn" [class.on]="filter() === 'waiting'" (click)="setFilter('waiting')">Waiting on me ({{ count('waiting') }})</button>
+  <button type="button" class="chip-btn" [class.on]="filter() === 'open'" (click)="setFilter('open')">Open ({{ count('open') }})</button>
+  <button type="button" class="chip-btn" [class.on]="filter() === 'all'" (click)="setFilter('all')">All{{ includeClosed() ? ' (' + count('all') + ')' : '' }}</button>
+</div>
+
+@if (error()) {
+  <div class="error-box">{{ error() }}</div>
+}
+
+<section class="card">
+  @if (loading() && items().length === 0) {
+    <p class="empty">Loading from the apps…</p>
+  } @else if (visible().length === 0) {
+    <p class="empty">
+      @if (filter() === 'waiting') {
+        Nothing is waiting on you. Emails to each app's support address and its Ideas &amp; problems submissions show up here.
+      } @else {
+        Nothing here.
+      }
+    </p>
+  } @else {
+    <div class="table-wrap">
+      <table class="a-table">
+        <thead>
+          <tr>
+            <th>App</th>
+            <th>Conversation</th>
+            <th>Status</th>
+            <th class="num">Last activity</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (i of visible(); track key(i)) {
+            <tr class="clickable" (click)="toggle(i)" [attr.aria-expanded]="openKey() === key(i)">
+              <td>
+                <span class="badge" [class.blue]="i.app === 'infinitrack'" [class.green]="i.app === 'infiniherd'">{{ appName(i) }}</span>
+              </td>
+              <td>
+                <strong>{{ i.subject }}</strong>
+                <div class="muted">
+                  {{ kind(i) }} · {{ i.contactName || i.contactEmail || 'Unknown sender' }}@if (i.contactName && i.contactEmail) { · {{ i.contactEmail }} }@if (i.organization) { · {{ i.organization }} }
+                </div>
+              </td>
+              <td>
+                <span class="badge" [class.green]="!i.open">{{ statusLabel(i.status) }}</span>
+                @if (i.waitingOnUs) {
+                  <span class="badge amber">Needs reply</span>
+                }
+              </td>
+              <td class="num muted">{{ i.lastActivityAt | date: 'MMM d, h:mm a' }}</td>
+            </tr>
+            @if (openKey() === key(i)) {
+              <tr>
+                <td colspan="4">
+                  <div class="thread-wrap">
+                    @if (threadLoading() && !thread()) {
+                      <p class="muted">Loading the conversation from {{ appName(i) }}…</p>
+                    } @else if (thread(); as t) {
+                      @if (t.routePattern) {
+                        <p class="muted small">Sent from {{ t.routePattern }}</p>
+                      }
+                      <ol class="thread">
+                        @for (m of t.messages; track m.id) {
+                          <li class="msg" [class.us]="m.fromUs">
+                            <div class="who">
+                              <strong>{{ m.fromUs ? (m.author || appName(i)) : (m.author || 'Customer') }}</strong>
+                              <span class="muted">{{ m.at | date: 'MMM d, h:mm a' }}</span>
+                            </div>
+                            <p class="pre">{{ m.body }}</p>
+                          </li>
+                        }
+                      </ol>
+                      <div class="reply">
+                        <label [for]="'reply-' + i.id">
+                          {{ i.source === 'inbox' ? 'Reply by email, sent from ' + appName(i) + ' support' : 'Reply on the thread, as ' + appName(i) }}
+                        </label>
+                        <textarea [id]="'reply-' + i.id" rows="5" [ngModel]="draft()" (ngModelChange)="draft.set($event)" [disabled]="busy()"></textarea>
+                        <div class="actions">
+                          <button type="button" class="a-btn primary" (click)="send(i)" [disabled]="busy() || !draft().trim()">
+                            {{ busy() ? 'Sending…' : 'Send reply' }}
+                          </button>
+                          <label class="status-pick">
+                            Status
+                            <select [ngModel]="i.status" (ngModelChange)="setStatus(i, $event)" [disabled]="busy()">
+                              @for (s of i.statuses; track s) {
+                                <option [value]="s">{{ statusLabel(s) }}</option>
+                              }
+                            </select>
+                          </label>
+                        </div>
+                        @if (notice()) {
+                          <p class="notice">{{ notice() }}</p>
+                        }
+                      </div>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</section>

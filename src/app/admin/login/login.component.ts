@@ -1,7 +1,8 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { isSignedInAdmin } from '../admin-auth';
+import { AdminThemeService } from '../admin-theme';
 import { supabase } from '../supabase';
 
 @Component({
@@ -11,9 +12,14 @@ import { supabase } from '../supabase';
   templateUrl: './login.component.html',
   styleUrl: './login.component.scss',
 })
-export class LoginComponent {
+export class LoginComponent implements OnInit {
+  readonly theme = inject(AdminThemeService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+
+  ngOnInit() {
+    this.theme.attach();
+  }
 
   email = '';
   password = '';

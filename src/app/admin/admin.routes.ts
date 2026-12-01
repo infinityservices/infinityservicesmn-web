@@ -43,6 +43,16 @@ export const ADMIN_ROUTES: Routes = [
         title: 'Billing | Admin',
         loadComponent: () => import('./billing/billing.component').then((m) => m.BillingComponent),
       },
+      {
+        path: 'analytics',
+        title: 'Analytics | Admin',
+        loadComponent: () => import('./analytics/analytics.component').then((m) => m.AnalyticsComponent),
+      },
+      {
+        path: 'support',
+        title: 'Support | Admin',
+        loadComponent: () => import('./support/support.component').then((m) => m.SupportComponent),
+      },
     ],
   },
 ];

@@ -3,6 +3,7 @@ import type { PostgrestError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import type {
   Activity,
+  AnalyticsSummary,
   Client,
   Invoice,
   InvoiceDraft,
@@ -11,6 +12,12 @@ import type {
   PortalMember,
   Project,
   Subscription,
+  SupportArticle,
+  SupportTicket,
+  AppListing,
+  AppThread,
+  BridgeApp,
+  BridgeItem,
   TimeEntry,
 } from './models';
 
@@ -213,5 +220,65 @@ export class AdminDataService {
 
   async deleteTimeEntry(id: string) {
     unwrap(await this.db.from('time_entries').delete().eq('id', id));
+  }
+
+  // App support, live from each app through /api/support-bridge
+  async appSupport(open = true): Promise<AppListing[]> {
+    return ((await this.callApi('/api/support-bridge', { action: 'list', open })) as { apps: AppListing[] }).apps;
+  }
+
+  async appThread(app: BridgeApp, source: BridgeItem['source'], id: string): Promise<AppThread> {
+    return (await this.callApi('/api/support-bridge', { action: 'thread', app, source, id })) as AppThread;
+  }
+
+  async appReply(app: BridgeApp, source: BridgeItem['source'], id: string, body: string) {
+    await this.callApi('/api/support-bridge', { action: 'reply', app, source, id, body });
+  }
+
+  async appStatus(app: BridgeApp, source: BridgeItem['source'], id: string, status: string) {
+    await this.callApi('/api/support-bridge', { action: 'status', app, source, id, status });
+  }
+
+  // Support hub
+  async tickets(): Promise<SupportTicket[]> {
+    return unwrap(
+      await this.db.from('support_tickets').select('*, clients(name)').order('created_at', { ascending: false }),
+    );
+  }
+
+  async updateTicket(
+    id: string,
+    patch: Partial<Pick<SupportTicket, 'status' | 'priority' | 'notes' | 'client_id' | 'product'>>,
+  ) {
+    unwrap(await this.db.from('support_tickets').update(patch).eq('id', id));
+  }
+
+  async articles(): Promise<SupportArticle[]> {
+    return unwrap(
+      await this.db
+        .from('support_articles')
+        .select('*')
+        .order('pinned', { ascending: false })
+        .order('updated_at', { ascending: false }),
+    );
+  }
+
+  async saveArticle(values: Partial<SupportArticle> & Pick<SupportArticle, 'product' | 'title' | 'body'>) {
+    if (values.id) {
+      const { id, created_at, updated_at, ...patch } = values;
+      unwrap(await this.db.from('support_articles').update(patch).eq('id', id));
+    } else {
+      unwrap(await this.db.from('support_articles').insert(values));
+    }
+  }
+
+  async deleteArticle(id: string) {
+    unwrap(await this.db.from('support_articles').delete().eq('id', id));
+  }
+
+  // Site analytics
+  async analyticsSummary(from: string, to: string): Promise<AnalyticsSummary> {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
+    return unwrap(await this.db.rpc('analytics_summary', { p_from: from, p_to: to, p_tz: tz })) as AnalyticsSummary;
   }
 }

@@ -1,4 +1,4 @@
-import { Invoice, invoiceDraftFor, isOverdue, isUnpaid, monthlyAmount, openInvoiceFor } from './models';
+import { Invoice, appItemKind, appStatusLabel, invoiceDraftFor, isOverdue, isUnpaid, mergeAppItems, monthlyAmount, openInvoiceFor } from './models';
 
 describe('admin billing helpers', () => {
   const today = new Date('2026-11-04T12:00:00Z');
@@ -24,6 +24,7 @@ describe('admin billing helpers', () => {
 });
 
 import { formatMinutes, monthRange, parseDuration, planUsage } from './models';
+import { conversionRate, isOpenTicket, lastDays, percentChange, ticketReplyLink } from './models';
 
 describe('support hours helpers', () => {
   it('computes the calendar month range', () => {
@@ -96,5 +97,53 @@ describe('project invoice helpers', () => {
     const base = { square_invoice_id: 'x', project_id: 'p1' } as Invoice;
     expect(openInvoiceFor('p1', [{ ...base, status: 'canceled' }])).toBeUndefined();
     expect(openInvoiceFor('p1', [{ ...base, status: 'draft' }])?.status).toBe('draft');
+  });
+});
+
+describe('analytics helpers', () => {
+  it('computes change and conversion', () => {
+    expect(percentChange(150, 100)).toBe(50);
+    expect(percentChange(5, 0)).toBeNull();
+    expect(conversionRate(3, 200)).toBe(1.5);
+    expect(conversionRate(1, 0)).toBe(0);
+  });
+
+  it('gives an inclusive range of days ending today', () => {
+    expect(lastDays(7, new Date(2026, 11, 1))).toEqual({ from: '2026-11-25', to: '2026-12-01' });
+  });
+});
+
+describe('support helpers', () => {
+  it('treats new, in progress and waiting as open', () => {
+    expect(isOpenTicket({ status: 'waiting' })).toBeTrue();
+    expect(isOpenTicket({ status: 'resolved' })).toBeFalse();
+  });
+
+  it('puts the ticket number in the reply subject', () => {
+    expect(ticketReplyLink({ email: 'a@b.com', number: 1001, subject: 'Sync & stock' })).toBe(
+      'mailto:a@b.com?subject=Re%3A%20%5B%231001%5D%20Sync%20%26%20stock',
+    );
+  });
+});
+
+describe('app support helpers', () => {
+  const item = (id: string, at: string) => ({
+    source: 'inbox' as const, id, kind: 'email' as const, subject: id, contactName: null, contactEmail: null,
+    organization: null, status: 'open', statuses: ['open', 'closed'], open: true, waitingOnUs: true,
+    createdAt: at, lastActivityAt: at,
+  });
+
+  it('merges every app into one list, newest activity first, tagged with its app', () => {
+    const merged = mergeAppItems([
+      { app: 'infinitrack', name: 'InfiniTrack', configured: true, error: null, items: [item('t1', '2026-12-01T08:00:00Z')] },
+      { app: 'infiniherd', name: 'InfiniHerd', configured: true, error: null, items: [item('h1', '2026-12-01T09:00:00Z')] },
+      { app: 'infiniherd', name: 'InfiniHerd', configured: false, error: null, items: [] },
+    ]);
+    expect(merged.map((i) => [i.app, i.id])).toEqual([['infiniherd', 'h1'], ['infinitrack', 't1']]);
+  });
+
+  it('labels kinds and statuses in plain words', () => {
+    expect(appItemKind({ kind: 'problem' })).toBe('Problem');
+    expect(appStatusLabel('planned')).toBe('Planned');
   });
 });

@@ -1,0 +1,33 @@
+/* Analytics */
+.dim { opacity: 0.55; transition: opacity 0.15s; }
+.small { font-size: 12px; }
+.delta { font-weight: 600; &.up { color: var(--a-green-fg); } &.down { color: var(--a-red-fg); } }
+.chart-wrap { position: relative; padding-left: 36px; padding-bottom: 4px; }
+.chart { display: block; width: 100%; height: 200px; overflow: visible; }
+.chart .grid { stroke: var(--color-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart .hit { fill: transparent; }
+.chart .bar { fill: var(--a-chart-bar); pointer-events: none; &.on { opacity: 0.75; } }
+.y-labels { position: absolute; left: 0; top: 0; bottom: 4px; width: 30px; height: 200px;
+  span { position: absolute; right: 0; transform: translateY(-50%); font-size: 11px; color: var(--color-text-secondary); }
+}
+.x-labels { position: relative; height: 18px; margin-top: -18px;
+  span { position: absolute; transform: translateX(0); font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; }
+}
+.tip {
+  position: absolute; top: 0; transform: translateX(-50%); pointer-events: none;
+  background: var(--color-surface-raised); border: 1px solid var(--color-border); box-shadow: var(--shadow-md);
+  border-radius: var(--radius-sm); padding: 6px 10px; font-size: 12px; white-space: nowrap; margin-left: 18px;
+}
+.table-toggle { margin-top: 12px; summary { cursor: pointer; color: var(--color-text-secondary); font-size: 13px; } table { margin-top: 8px; } }
+.rank { list-style: none; display: flex; flex-direction: column; gap: 6px;
+  li { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 48px; gap: 10px; align-items: center; font-size: 13px; }
+  .rank-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+  .rank-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; &.cap { text-transform: capitalize; } }
+  .rank-bar { height: 8px; background: var(--a-chart-track); border-radius: 4px; overflow: hidden;
+    span { display: block; height: 100%; background: var(--a-chart-bar); border-radius: 4px; }
+  }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+}
+.about-stats p { max-width: 760px; }
+.grid-2 { margin-bottom: 20px; }
+.grid-2 > .card, .grid-2 > section { margin-bottom: 0; }

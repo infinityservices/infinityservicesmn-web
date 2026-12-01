@@ -1,3 +1,4 @@
+import type { SupportProduct } from '../shared/support-products';
 export type LeadKind = 'quick' | 'project' | 'beta';
 export type LeadStatus = 'new' | 'contacted' | 'won' | 'lost' | 'spam';
 export type SupportTier = 'none' | 'basic' | 'standard' | 'priority';
@@ -309,4 +310,179 @@ export function openInvoiceFor(projectId: string, invoices: Invoice[]): Invoice 
 /** Invoices the admin can still cancel (drafts are deleted, sent ones canceled). */
 export function isCancelable(invoice: Pick<Invoice, 'status'>): boolean {
   return ['draft', 'unpaid', 'scheduled', 'partially_paid'].includes(invoice.status);
+}
+
+// Support hub --------------------------------------------------------------
+
+export type TicketStatus = 'new' | 'in_progress' | 'waiting' | 'resolved' | 'closed';
+export type TicketPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface SupportTicket {
+  id: string;
+  number: number;
+  created_at: string;
+  updated_at: string;
+  product: SupportProduct;
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+  status: TicketStatus;
+  priority: TicketPriority;
+  page_url: string | null;
+  app_version: string | null;
+  user_agent: string | null;
+  client_id: string | null;
+  notes: string | null;
+  resolved_at: string | null;
+  clients?: { name: string } | null;
+}
+
+export interface SupportArticle {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  product: SupportProduct;
+  title: string;
+  body: string;
+  pinned: boolean;
+}
+
+export const TICKET_STATUSES: { value: TicketStatus; label: string }[] = [
+  { value: 'new', label: 'New' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'waiting', label: 'Waiting on customer' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'closed', label: 'Closed' },
+];
+
+export const TICKET_PRIORITIES: { value: TicketPriority; label: string }[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'high', label: 'High' },
+  { value: 'urgent', label: 'Urgent' },
+];
+
+export function isOpenTicket(t: Pick<SupportTicket, 'status'>): boolean {
+  return t.status === 'new' || t.status === 'in_progress' || t.status === 'waiting';
+}
+
+/** mailto: link for replying, with the ticket number in the subject so replies are easy to match. */
+export function ticketReplyLink(t: Pick<SupportTicket, 'email' | 'number' | 'subject'>): string {
+  const subject = `Re: [#${t.number}] ${t.subject}`;
+  return `mailto:${t.email}?subject=${encodeURIComponent(subject)}`;
+}
+
+// App support (the live bridge) --------------------------------------------
+// Read and answered in InfiniTrack and InfiniHerd themselves, through
+// /api/support-bridge. Nothing here is stored on this site.
+
+export type BridgeApp = 'infinitrack' | 'infiniherd';
+
+export interface BridgeItem {
+  source: 'inbox' | 'request';
+  id: string;
+  /** 'email' for an inbox conversation, else the submission's kind. */
+  kind: 'email' | 'idea' | 'problem';
+  subject: string;
+  contactName: string | null;
+  contactEmail: string | null;
+  organization: string | null;
+  status: string;
+  statuses: string[];
+  open: boolean;
+  waitingOnUs: boolean;
+  createdAt: string;
+  lastActivityAt: string;
+}
+
+export interface AppItem extends BridgeItem {
+  app: BridgeApp;
+}
+
+export interface BridgeMessage {
+  id: string;
+  at: string;
+  fromUs: boolean;
+  author: string | null;
+  body: string;
+}
+
+export interface AppListing {
+  app: BridgeApp;
+  name: string;
+  configured: boolean;
+  items: BridgeItem[];
+  error: string | null;
+}
+
+export interface AppThread {
+  item: BridgeItem;
+  messages: BridgeMessage[];
+  routePattern?: string | null;
+}
+
+/** Every app's items in one list, newest activity first, each tagged with its app. */
+export function mergeAppItems(listings: AppListing[]): AppItem[] {
+  return listings
+    .flatMap((l) => l.items.map((i) => ({ ...i, app: l.app })))
+    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+}
+
+const SOURCE_LABELS: Record<BridgeItem['kind'], string> = {
+  email: 'Email',
+  idea: 'Idea',
+  problem: 'Problem',
+};
+
+export function appItemKind(item: Pick<BridgeItem, 'kind'>): string {
+  return SOURCE_LABELS[item.kind] ?? item.kind;
+}
+
+/** Each app's own word for a status; the apps keep their own vocabularies. */
+export function appStatusLabel(status: string): string {
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : status;
+}
+
+// Site analytics -------------------------------------------------------------
+
+export interface AnalyticsRow {
+  label: string;
+  views: number;
+  visitors: number;
+}
+
+export interface AnalyticsSummary {
+  views: number;
+  visitors: number;
+  prev_views: number;
+  prev_visitors: number;
+  leads: number;
+  prev_leads: number;
+  daily: { day: string; views: number; visitors: number }[];
+  pages: AnalyticsRow[];
+  referrers: AnalyticsRow[];
+  campaigns: AnalyticsRow[];
+  countries: AnalyticsRow[];
+  devices: AnalyticsRow[];
+  browsers: AnalyticsRow[];
+}
+
+/** Percent change from the previous period, or null when there is nothing to compare. */
+export function percentChange(current: number, previous: number): number | null {
+  if (!previous) return null;
+  return Math.round(((current - previous) / previous) * 100);
+}
+
+/** Share of visitors who sent a lead, as a percent with one decimal. */
+export function conversionRate(leads: number, visitors: number): number {
+  return visitors > 0 ? Math.round((leads / visitors) * 1000) / 10 : 0;
+}
+
+/** Last `days` days ending today, as local YYYY-MM-DD dates. */
+export function lastDays(days: number, today = new Date()): { from: string; to: string } {
+  const iso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1));
+  return { from: iso(start), to: iso(today) };
 }

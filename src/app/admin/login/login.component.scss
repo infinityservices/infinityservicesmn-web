@@ -26,14 +26,15 @@
     padding: 10px 12px;
     border: 1px solid var(--color-slate-300);
     border-radius: var(--radius-sm);
-    background: #fbfcfd;
+    background: var(--a-input-bg);
+    color: inherit;
   }
   button { margin-top: 16px; }
 }
 
 .login-error {
-  background: #fde2e1;
-  color: #a21c1c;
+  background: var(--a-red-bg);
+  color: var(--a-red-fg);
   padding: 8px 12px;
   border-radius: var(--radius-md);
   font-size: 14px;

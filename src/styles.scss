@@ -42,6 +42,62 @@
   --radius-xl: 1rem;
 }
 
+/* Admin status colors (badges, notices). Light values here; dark below. */
+:root {
+  --a-input-bg: #fbfcfd;
+  --a-green-bg: #dcf3e6;
+  --a-green-fg: #1d6b3f;
+  --a-amber-bg: #fdf0d5;
+  --a-amber-fg: #8a5300;
+  --a-red-bg: #fde2e1;
+  --a-red-fg: #a21c1c;
+  --a-chart-bar: #3470bc;
+  --a-chart-track: #dfe4ea;
+}
+
+/*
+ * Dark theme for the admin area only. The admin shell and login page put
+ * this class on <html> while they are on screen (and take it off when the
+ * visitor leaves /admin), so the public site is never affected.
+ */
+html.admin-dark {
+  color-scheme: dark;
+  --color-navy: #2c4a73;
+  --color-primary: #4a84d0;
+  --color-primary-dark: #a9c6ee;
+  --color-primary-light: #1c3352;
+
+  --color-slate-50: #101a29;
+  --color-slate-100: #14202f;
+  --color-slate-200: #22324a;
+  --color-slate-300: #34465e;
+  --color-slate-400: #6b7a8f;
+  --color-slate-500: #8593a6;
+  --color-slate-600: #9aa8ba;
+  --color-slate-700: #c3ccd8;
+  --color-slate-800: #dbe2eb;
+  --color-slate-900: #e6ebf2;
+
+  --color-surface: #0b1320;
+  --color-surface-alt: #111b2b;
+  --color-surface-raised: #152235;
+  --color-text: #e6ebf2;
+  --color-text-secondary: #9aa8ba;
+  --color-text-muted: #6b7a8f;
+  --color-border: #26354a;
+  --shadow-md: 0 4px 10px rgb(0 0 0 / 0.4);
+
+  --a-input-bg: #0f1928;
+  --a-green-bg: #12321f;
+  --a-green-fg: #7fd6a2;
+  --a-amber-bg: #3a2a0c;
+  --a-amber-fg: #f2c66d;
+  --a-red-bg: #3d1616;
+  --a-red-fg: #f59b9b;
+  --a-chart-bar: #5b8fd6;
+  --a-chart-track: #1d2b40;
+}
+
 * {
   margin: 0;
   padding: 0;
