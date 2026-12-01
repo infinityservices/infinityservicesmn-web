@@ -1,0 +1,176 @@
+<div class="page-head">
+  <h1>Website analytics</h1>
+  <div class="filters" role="group" aria-label="Date range" style="margin-bottom: 0">
+    @for (r of ranges; track r.days) {
+      <button type="button" class="chip-btn" [class.on]="days() === r.days" (click)="setRange(r.days)">
+        {{ r.label }}
+      </button>
+    }
+  </div>
+</div>
+
+@if (error()) {
+  <div class="error-box">{{ error() }}</div>
+}
+
+@if (summary(); as s) {
+  <div class="stats" [class.dim]="loading()">
+    @for (k of kpis(); track k.label) {
+      <div class="stat">
+        <div class="label">{{ k.label }}</div>
+        <div class="value">{{ k.value }}</div>
+        <div class="sub">
+          @if (k.change !== null) {
+            <span [class]="k.change >= 0 ? 'delta up' : 'delta down'">{{ k.change >= 0 ? '▲' : '▼' }} {{ k.change >= 0 ? k.change : -k.change }}%</span>
+            vs previous {{ days() }} days
+          } @else if (k.sub) {
+            {{ k.sub }}
+          } @else {
+            &nbsp;
+          }
+          @if (k.change !== null && k.sub) {
+            <div>{{ k.sub }}</div>
+          }
+        </div>
+      </div>
+    }
+  </div>
+
+  <section class="card" [class.dim]="loading()">
+    <h2>Visitors per day</h2>
+    @if (s.visitors === 0) {
+      <p class="empty">
+        No visits recorded in this range yet. Visits start counting once this update is live on
+        infinityservicesmn.com.
+      </p>
+    } @else {
+      <div class="chart-wrap" (mouseleave)="hover.set(null)">
+        <svg
+          class="chart"
+          [attr.viewBox]="'0 0 ' + chartW + ' ' + chartH"
+          preserveAspectRatio="none"
+          role="img"
+          [attr.aria-label]="'Visitors per day over the last ' + days() + ' days'"
+        >
+          @for (g of gridLines(); track g.y) {
+            <line class="grid" x1="0" [attr.x2]="chartW" [attr.y1]="g.y" [attr.y2]="g.y" />
+          }
+          @for (b of bars(); track b.day) {
+            <rect class="hit" [attr.x]="b.x" y="0" [attr.width]="chartW / bars().length" [attr.height]="chartH - padBottom" (mouseenter)="hover.set(b)" />
+            @if (b.h > 0) {
+              <rect class="bar" [class.on]="hover()?.day === b.day" [attr.x]="b.x + 1" [attr.y]="b.y" [attr.width]="barWidth()" [attr.height]="b.h" rx="2" />
+            }
+          }
+        </svg>
+        <div class="y-labels">
+          @for (g of gridLines(); track g.y) {
+            <span [style.top.%]="(g.y / chartH) * 100">{{ g.value }}</span>
+          }
+        </div>
+        <div class="x-labels">
+          @for (b of xLabels(); track b.day) {
+            <span [style.left.%]="(b.x / chartW) * 100">{{ b.day | date: 'MMM d' : 'UTC' }}</span>
+          }
+        </div>
+        @if (hover(); as h) {
+          <div class="tip" [style.left.%]="((h.x + barWidth() / 2) / chartW) * 100">
+            <strong>{{ h.day | date: 'EEE, MMM d' : 'UTC' }}</strong>
+            <div>{{ h.visitors }} visitors</div>
+            <div class="muted">{{ h.views }} page views</div>
+          </div>
+        }
+      </div>
+      <details class="table-toggle">
+        <summary>Show as table</summary>
+        <table class="a-table">
+          <thead>
+            <tr><th>Day</th><th class="num">Visitors</th><th class="num">Page views</th></tr>
+          </thead>
+          <tbody>
+            @for (d of s.daily; track d.day) {
+              <tr><td>{{ d.day | date: 'EEE, MMM d' : 'UTC' }}</td><td class="num">{{ d.visitors }}</td><td class="num">{{ d.views }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </details>
+    }
+  </section>
+
+  <div class="grid-2" [class.dim]="loading()">
+    <ng-container *ngTemplateOutlet="list; context: { title: 'Top pages', rows: s.pages, empty: 'No page views yet.' }" />
+    <ng-container *ngTemplateOutlet="list; context: { title: 'Where visitors came from', rows: s.referrers, empty: 'No visits yet.' }" />
+    <ng-container *ngTemplateOutlet="list; context: { title: 'Countries', rows: s.countries, empty: 'No visits yet.', country: true, by: 'visitors' }" />
+    <section class="card">
+      <h2>Devices and browsers</h2>
+      @if (s.devices.length === 0) {
+        <p class="empty">No visits yet.</p>
+      } @else {
+        <ul class="rank">
+          @for (r of s.devices; track r.label) {
+            <li>
+              <span class="rank-label cap">{{ r.label }}</span>
+              <span class="rank-bar"><span [style.width.%]="share(r, s.devices, 'visitors')"></span></span>
+              <span class="num">{{ r.visitors }}</span>
+            </li>
+          }
+        </ul>
+        <ul class="rank" style="margin-top: 14px">
+          @for (r of s.browsers; track r.label) {
+            <li>
+              <span class="rank-label">{{ r.label }}</span>
+              <span class="rank-bar"><span [style.width.%]="share(r, s.browsers, 'visitors')"></span></span>
+              <span class="num">{{ r.visitors }}</span>
+            </li>
+          }
+        </ul>
+        <p class="muted small">Unique visitors</p>
+      }
+    </section>
+  </div>
+
+  @if (s.campaigns.length) {
+    <ng-container *ngTemplateOutlet="list; context: { title: 'Campaigns (utm tags)', rows: s.campaigns, empty: '' }" />
+  }
+} @else if (loading()) {
+  <p class="empty">Loading…</p>
+}
+
+<ng-template #list let-title="title" let-rows="rows" let-empty="empty" let-country="country" let-by="by">
+  <section class="card">
+    <h2>{{ title }}</h2>
+    @if (rows.length === 0) {
+      <p class="empty">{{ empty }}</p>
+    } @else {
+      <ul class="rank">
+        <li class="rank-head">
+          <span class="rank-label"></span><span></span><span class="num">{{ by === 'visitors' ? 'Visitors' : 'Views' }}</span>
+        </li>
+        @for (r of rows; track r.label) {
+          <li [title]="r.views + ' page views, ' + r.visitors + ' visitors'">
+            <span class="rank-label">{{ country ? countryName(r.label) : r.label }}</span>
+            <span class="rank-bar"><span [style.width.%]="share(r, rows, by ?? 'views')"></span></span>
+            <span class="num">{{ by === 'visitors' ? r.visitors : r.views }}</span>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+</ng-template>
+
+<section class="card about-stats">
+  <h2>About these numbers</h2>
+  <p class="muted">
+    Counted without cookies: a visitor is one browser on one day, so someone who comes back tomorrow counts again.
+    Bots, the admin area, and the client portal are left out. Leads are contact form and project planner
+    submissions (not spam) in the same range.
+  </p>
+  <div class="actions">
+    <a class="a-btn" [href]="vercelAnalyticsUrl" target="_blank" rel="noopener">Open Vercel Web Analytics</a>
+    <button type="button" class="a-btn ghost" (click)="toggleIgnore()">
+      {{ ignored() ? 'Count my visits from this browser' : "Don't count my visits from this browser" }}
+    </button>
+  </div>
+  <p class="muted small" style="margin-top: 8px">
+    This browser is {{ ignored() ? 'excluded from' : 'included in' }} the stats.
+  </p>
+</section>

@@ -24,6 +24,7 @@ describe('admin billing helpers', () => {
 });
 
 import { formatMinutes, monthRange, parseDuration, planUsage } from './models';
+import { conversionRate, isOpenTicket, lastDays, percentChange, ticketReplyLink } from './models';
 
 describe('support hours helpers', () => {
   it('computes the calendar month range', () => {
@@ -96,5 +97,31 @@ describe('project invoice helpers', () => {
     const base = { square_invoice_id: 'x', project_id: 'p1' } as Invoice;
     expect(openInvoiceFor('p1', [{ ...base, status: 'canceled' }])).toBeUndefined();
     expect(openInvoiceFor('p1', [{ ...base, status: 'draft' }])?.status).toBe('draft');
+  });
+});
+
+describe('analytics helpers', () => {
+  it('computes change and conversion', () => {
+    expect(percentChange(150, 100)).toBe(50);
+    expect(percentChange(5, 0)).toBeNull();
+    expect(conversionRate(3, 200)).toBe(1.5);
+    expect(conversionRate(1, 0)).toBe(0);
+  });
+
+  it('gives an inclusive range of days ending today', () => {
+    expect(lastDays(7, new Date(2026, 11, 1))).toEqual({ from: '2026-11-25', to: '2026-12-01' });
+  });
+});
+
+describe('support helpers', () => {
+  it('treats new, in progress and waiting as open', () => {
+    expect(isOpenTicket({ status: 'waiting' })).toBeTrue();
+    expect(isOpenTicket({ status: 'resolved' })).toBeFalse();
+  });
+
+  it('puts the ticket number in the reply subject', () => {
+    expect(ticketReplyLink({ email: 'a@b.com', number: 1001, subject: 'Sync & stock' })).toBe(
+      'mailto:a@b.com?subject=Re%3A%20%5B%231001%5D%20Sync%20%26%20stock',
+    );
   });
 });

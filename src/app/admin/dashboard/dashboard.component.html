@@ -88,6 +88,32 @@
   </div>
 
   <section class="card">
+    <h2><a routerLink="/admin/support">Open support tickets</a> ({{ openTickets().length }})</h2>
+    @if (openTickets().length === 0) {
+      <p class="empty">No open tickets. Requests from the Get help page show up here.</p>
+    } @else {
+      <table class="a-table">
+        <tbody>
+          @for (t of openTickets().slice(0, 6); track t.id) {
+            <tr>
+              <td>
+                <a routerLink="/admin/support" [queryParams]="{ open: t.id }">#{{ t.number }} {{ t.subject }}</a>
+                <div class="muted">{{ productLabel(t.product) }} · {{ t.name }}</div>
+              </td>
+              <td class="num">
+                @if (t.priority === 'urgent' || t.priority === 'high') {
+                  <span [class]="'badge ' + (t.priority === 'urgent' ? 'red' : 'amber')">{{ t.priority }}</span>
+                }
+                <div class="muted">{{ t.created_at | date: 'MMM d' }}</div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  </section>
+
+  <section class="card">
     <h2>Support hours this month</h2>
     @if (supportUsage().length === 0) {
       <p class="empty">No clients on a support plan yet. Set a plan on a client's page to track their hours here.</p>
