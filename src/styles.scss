@@ -56,38 +56,72 @@
 }
 
 /*
+ * Admin palette, modelled on InfiniTrack and InfiniHerd: a pale slate page,
+ * white cards and a white header, with the Infinity Services blue as the
+ * accent. Scoped to the admin so the public site keeps its steel grays.
+ * The dark values are in html.admin-dark below.
+ */
+html:not(.admin-dark) :is(.admin, .login-page) {
+  --a-page: var(--color-slate-50);
+  --color-surface: #ffffff;
+  --color-surface-alt: var(--color-slate-100);
+  --color-surface-raised: #ffffff;
+  --color-border: var(--color-slate-200);
+  --color-text-secondary: var(--color-slate-600);
+  --color-text-muted: var(--color-slate-500);
+  --a-hover: var(--color-slate-100);
+  --a-row-hover: var(--color-slate-50);
+  --a-input-bg: #ffffff;
+}
+
+/*
+ * Fixed in both themes, because the ink on them is always white: the active
+ * sidebar item, the primary button and the avatar. #3470bc carries white at
+ * 5.1:1 and the gradient only gets darker from there.
+ */
+:root {
+  --a-brand-from: #3470bc;
+  --a-brand-to: #1b3f73;
+}
+
+/*
  * Dark theme for the admin area only. The admin shell and login page put
  * this class on <html> while they are on screen (and take it off when the
- * visitor leaves /admin), so the public site is never affected.
+ * visitor leaves /admin), so the public site is never affected. Values follow
+ * InfiniTrack's dark theme: slate-900 page, slate-800 surfaces.
  */
 html.admin-dark {
   color-scheme: dark;
+  --a-page: #0f172a;
   --color-navy: #2c4a73;
-  --color-primary: #4a84d0;
+  --color-primary: #7cb0ff;
   --color-primary-dark: #a9c6ee;
   --color-primary-light: #1c3352;
 
-  --color-slate-50: #101a29;
-  --color-slate-100: #14202f;
-  --color-slate-200: #22324a;
-  --color-slate-300: #34465e;
-  --color-slate-400: #6b7a8f;
-  --color-slate-500: #8593a6;
-  --color-slate-600: #9aa8ba;
-  --color-slate-700: #c3ccd8;
-  --color-slate-800: #dbe2eb;
-  --color-slate-900: #e6ebf2;
+  --color-slate-50: #0f172a;
+  --color-slate-100: #1a2537;
+  --color-slate-200: #334155;
+  --color-slate-300: #475569;
+  --color-slate-400: #64748b;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #a7b4c6;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
 
-  --color-surface: #0b1320;
-  --color-surface-alt: #111b2b;
-  --color-surface-raised: #152235;
-  --color-text: #e6ebf2;
-  --color-text-secondary: #9aa8ba;
-  --color-text-muted: #6b7a8f;
-  --color-border: #26354a;
+  --color-surface: #1e293b;
+  --color-surface-alt: #253246;
+  --color-surface-raised: #1e293b;
+  --color-text: #f1f5f9;
+  --color-text-secondary: #a7b4c6;
+  --color-text-muted: #8a98ad;
+  --color-border: #334155;
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
   --shadow-md: 0 4px 10px rgb(0 0 0 / 0.4);
 
-  --a-input-bg: #0f1928;
+  --a-hover: #253246;
+  --a-row-hover: #222e42;
+  --a-input-bg: #0f172a;
   --a-green-bg: #12321f;
   --a-green-fg: #7fd6a2;
   --a-amber-bg: #3a2a0c;
@@ -95,7 +129,7 @@ html.admin-dark {
   --a-red-bg: #3d1616;
   --a-red-fg: #f59b9b;
   --a-chart-bar: #5b8fd6;
-  --a-chart-track: #1d2b40;
+  --a-chart-track: #253246;
 }
 
 * {

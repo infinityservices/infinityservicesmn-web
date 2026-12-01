@@ -1,38 +1,144 @@
-<div class="admin">
-  <header class="admin-top">
-    <a routerLink="/admin" class="admin-brand">
-      <img src="brand/logo-on-dark.webp" alt="Infinity Services" width="88" height="40" />
-      <span>Business admin</span>
-    </a>
-    <button type="button" class="admin-menu-btn" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()">
-      Menu
-    </button>
-    <nav class="admin-nav" [class.open]="menuOpen()" aria-label="Admin">
-      @for (item of nav; track item.path) {
-        <a
-          [routerLink]="item.path"
-          routerLinkActive="active"
-          [routerLinkActiveOptions]="{ exact: item.exact }"
-          (click)="menuOpen.set(false)"
-          >{{ item.label }}</a
+<div class="admin" [class.rail]="railCollapsed()" [class.handset]="handset()">
+  <header class="admin-header">
+    <div class="header-left">
+      @if (handset()) {
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="sidebarOpen.set(!sidebarOpen())"
+          [attr.aria-expanded]="sidebarOpen()"
+          aria-controls="admin-sidebar"
+          aria-label="Open the menu"
         >
+          <app-admin-icon name="menu" />
+        </button>
       }
-    </nav>
-    <div class="admin-user">
-      <span class="muted">{{ email() }}</span>
+      <a routerLink="/admin" class="admin-brand" aria-label="Infinity Services admin home">
+        <img
+          [src]="theme.theme() === 'dark' ? 'brand/logo-on-dark.webp' : 'brand/logo.webp'"
+          alt="Infinity Services"
+          width="88"
+          height="40"
+        />
+        <span class="brand-sub">Business admin</span>
+      </a>
+    </div>
+
+    <div class="header-right">
+      <a class="icon-btn" href="/" target="_blank" rel="noopener" title="Open the website" aria-label="Open the website in a new tab">
+        <app-admin-icon name="open_in_new" />
+      </a>
       <button
         type="button"
-        class="a-btn ghost theme-btn"
+        class="icon-btn"
         (click)="theme.toggle()"
         [attr.aria-label]="theme.theme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
         [title]="theme.theme() === 'dark' ? 'Light mode' : 'Dark mode'"
       >
-        {{ theme.theme() === 'dark' ? '☀' : '☾' }}
+        <app-admin-icon [name]="theme.theme() === 'dark' ? 'light_mode' : 'dark_mode'" />
       </button>
-      <button type="button" class="a-btn ghost" (click)="signOut()">Sign out</button>
+
+      <div class="user-menu">
+        <button
+          type="button"
+          class="user-trigger"
+          (click)="toggleUserMenu($event)"
+          [attr.aria-expanded]="userMenuOpen()"
+          aria-haspopup="menu"
+        >
+          <span class="avatar" aria-hidden="true">{{ initials() }}</span>
+          <span class="user-info">
+            <span class="user-name">{{ email() || 'Signed in' }}</span>
+            <span class="user-role">Admin</span>
+          </span>
+          <app-admin-icon name="expand_more" />
+        </button>
+        @if (userMenuOpen()) {
+          <div class="menu-panel" role="menu" (click)="$event.stopPropagation()">
+            <div class="menu-head">
+              <span class="avatar" aria-hidden="true">{{ initials() }}</span>
+              <div>
+                <div class="user-name">{{ email() }}</div>
+                <div class="user-role">Admin</div>
+              </div>
+            </div>
+            <button type="button" role="menuitem" class="menu-item" (click)="theme.toggle()">
+              <app-admin-icon [name]="theme.theme() === 'dark' ? 'light_mode' : 'dark_mode'" />
+              {{ theme.theme() === 'dark' ? 'Light mode' : 'Dark mode' }}
+            </button>
+            <a role="menuitem" class="menu-item" href="/" target="_blank" rel="noopener">
+              <app-admin-icon name="open_in_new" />
+              Open the website
+            </a>
+            <div class="menu-rule"></div>
+            <button type="button" role="menuitem" class="menu-item" (click)="signOut()">
+              <app-admin-icon name="logout" />
+              Sign out
+            </button>
+          </div>
+        }
+      </div>
     </div>
   </header>
+
+  @if (handset() && sidebarOpen()) {
+    <div class="scrim" (click)="sidebarOpen.set(false)" aria-hidden="true"></div>
+  }
+
+  <nav
+    id="admin-sidebar"
+    class="admin-sidebar"
+    [class.open]="sidebarOpen()"
+    [attr.aria-hidden]="handset() && !sidebarOpen() ? 'true' : null"
+    [attr.inert]="handset() && !sidebarOpen() ? '' : null"
+    aria-label="Admin"
+  >
+    <div class="nav-scroll">
+      @for (band of bands; track band.label; let first = $first) {
+        @if (!first) {
+          <div class="band-rule" role="presentation"></div>
+        }
+        @if (!railCollapsed()) {
+          <div class="band-label">{{ band.label }}</div>
+        }
+        @for (item of band.items; track item.path) {
+          <a
+            class="nav-item"
+            [routerLink]="item.path"
+            routerLinkActive="active"
+            [routerLinkActiveOptions]="{ exact: item.exact }"
+            [title]="railCollapsed() ? item.label : ''"
+          >
+            <app-admin-icon [name]="item.icon" />
+            @if (!railCollapsed()) {
+              <span>{{ item.label }}</span>
+            }
+          </a>
+        }
+      }
+    </div>
+
+    @if (!handset()) {
+      <div class="sidebar-footer">
+        @if (!railCollapsed()) {
+          <span class="muted">infinityservicesmn.com</span>
+        }
+        <button
+          type="button"
+          class="collapse-btn"
+          (click)="toggleCollapsed()"
+          [attr.aria-label]="collapsed() ? 'Expand the sidebar' : 'Collapse the sidebar'"
+          [title]="collapsed() ? 'Expand' : 'Collapse'"
+        >
+          <app-admin-icon [name]="collapsed() ? 'chevron_right' : 'chevron_left'" />
+        </button>
+      </div>
+    }
+  </nav>
+
   <main class="admin-main">
-    <router-outlet />
+    <div class="admin-content">
+      <router-outlet />
+    </div>
   </main>
 </div>
