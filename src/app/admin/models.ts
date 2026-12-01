@@ -373,6 +373,77 @@ export function ticketReplyLink(t: Pick<SupportTicket, 'email' | 'number' | 'sub
   return `mailto:${t.email}?subject=${encodeURIComponent(subject)}`;
 }
 
+// App support (the live bridge) --------------------------------------------
+// Read and answered in InfiniTrack and InfiniHerd themselves, through
+// /api/support-bridge. Nothing here is stored on this site.
+
+export type BridgeApp = 'infinitrack' | 'infiniherd';
+
+export interface BridgeItem {
+  source: 'inbox' | 'request';
+  id: string;
+  /** 'email' for an inbox conversation, else the submission's kind. */
+  kind: 'email' | 'idea' | 'problem';
+  subject: string;
+  contactName: string | null;
+  contactEmail: string | null;
+  organization: string | null;
+  status: string;
+  statuses: string[];
+  open: boolean;
+  waitingOnUs: boolean;
+  createdAt: string;
+  lastActivityAt: string;
+}
+
+export interface AppItem extends BridgeItem {
+  app: BridgeApp;
+}
+
+export interface BridgeMessage {
+  id: string;
+  at: string;
+  fromUs: boolean;
+  author: string | null;
+  body: string;
+}
+
+export interface AppListing {
+  app: BridgeApp;
+  name: string;
+  configured: boolean;
+  items: BridgeItem[];
+  error: string | null;
+}
+
+export interface AppThread {
+  item: BridgeItem;
+  messages: BridgeMessage[];
+  routePattern?: string | null;
+}
+
+/** Every app's items in one list, newest activity first, each tagged with its app. */
+export function mergeAppItems(listings: AppListing[]): AppItem[] {
+  return listings
+    .flatMap((l) => l.items.map((i) => ({ ...i, app: l.app })))
+    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+}
+
+const SOURCE_LABELS: Record<BridgeItem['kind'], string> = {
+  email: 'Email',
+  idea: 'Idea',
+  problem: 'Problem',
+};
+
+export function appItemKind(item: Pick<BridgeItem, 'kind'>): string {
+  return SOURCE_LABELS[item.kind] ?? item.kind;
+}
+
+/** Each app's own word for a status; the apps keep their own vocabularies. */
+export function appStatusLabel(status: string): string {
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : status;
+}
+
 // Site analytics -------------------------------------------------------------
 
 export interface AnalyticsRow {

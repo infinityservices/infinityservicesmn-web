@@ -4,7 +4,9 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { SUPPORT_PRODUCTS, SupportProduct, productLabel } from '../../shared/support-products';
 import { AdminDataService } from '../admin-data.service';
+import { AppSupportComponent } from './app-support.component';
 import {
+  AppListing,
   SupportArticle,
   SupportTicket,
   TICKET_PRIORITIES,
@@ -13,10 +15,11 @@ import {
   TicketStatus,
   isOpenTicket,
   labelFor,
+  mergeAppItems,
   ticketReplyLink,
 } from '../models';
 
-type Tab = 'tickets' | 'notes';
+type Tab = 'apps' | 'tickets' | 'notes';
 type StatusFilter = TicketStatus | 'open' | 'all';
 type ProductFilter = SupportProduct | 'all';
 
@@ -25,7 +28,7 @@ const VERCEL_TEAM = 'infinity-services';
 @Component({
   selector: 'app-admin-support',
   standalone: true,
-  imports: [DatePipe, FormsModule, RouterLink],
+  imports: [AppSupportComponent, DatePipe, FormsModule, RouterLink],
   templateUrl: './support.component.html',
   styleUrl: './support.component.scss',
 })
@@ -34,7 +37,19 @@ export class SupportComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
-  readonly tab = signal<Tab>('tickets');
+  readonly tab = signal<Tab>('apps');
+
+  // Live from InfiniTrack and InfiniHerd (nothing stored here).
+  readonly appListings = signal<AppListing[]>([]);
+  readonly appItems = computed(() => mergeAppItems(this.appListings()));
+  readonly appsLoading = signal(true);
+  readonly appsIncludeClosed = signal(false);
+  readonly appsWaiting = computed(() => this.appItems().filter((i) => i.waitingOnUs).length);
+  /** The product cards filter this tab too; a non-app product shows nothing here. */
+  readonly visibleAppItems = computed(() => {
+    const p = this.productFilter();
+    return p === 'all' ? this.appItems() : this.appItems().filter((i) => i.app === p);
+  });
   readonly tickets = signal<SupportTicket[]>([]);
   readonly articles = signal<SupportArticle[]>([]);
   readonly loading = signal(true);
@@ -69,11 +84,14 @@ export class SupportComponent implements OnInit {
       .filter((t) => p === 'all' || t.product === p);
   });
 
-  /** Open tickets per product, for the product cards. */
+  /** Open items per product, for the product cards: tickets here plus what is open in each app. */
   readonly openByProduct = computed(() => {
     const counts: Partial<Record<string, number>> = {};
     for (const t of this.tickets()) {
       if (isOpenTicket(t)) counts[t.product] = (counts[t.product] ?? 0) + 1;
+    }
+    for (const i of this.appItems()) {
+      if (i.open) counts[i.app] = (counts[i.app] ?? 0) + 1;
     }
     return counts;
   });
@@ -93,11 +111,14 @@ export class SupportComponent implements OnInit {
 
   async ngOnInit() {
     const params = this.route.snapshot.queryParamMap;
-    if (params.get('tab') === 'notes') this.tab.set('notes');
+    const tab = params.get('tab');
+    if (tab === 'notes' || tab === 'tickets') this.tab.set(tab);
+    void this.loadApps();
     await this.load();
     const open = params.get('open');
     const ticket = open && this.tickets().find((t) => t.id === open);
     if (ticket) {
+      this.tab.set('tickets');
       this.statusFilter.set('all');
       this.toggle(ticket);
     }
@@ -115,9 +136,23 @@ export class SupportComponent implements OnInit {
     }
   }
 
+  /** The apps answer on their own time; a slow or down app never holds up the tickets here. */
+  async loadApps(includeClosed = this.appsIncludeClosed()) {
+    this.appsIncludeClosed.set(includeClosed);
+    this.appsLoading.set(true);
+    try {
+      this.appListings.set(await this.data.appSupport(!includeClosed));
+    } catch (err) {
+      this.appListings.set([]);
+      this.error.set(err instanceof Error ? err.message : 'Could not load support from the apps.');
+    } finally {
+      this.appsLoading.set(false);
+    }
+  }
+
   setTab(tab: Tab) {
     this.tab.set(tab);
-    this.router.navigate([], { queryParams: { tab: tab === 'notes' ? 'notes' : null }, replaceUrl: true });
+    this.router.navigate([], { queryParams: { tab: tab === 'apps' ? null : tab }, replaceUrl: true });
   }
 
   matchesStatus(t: SupportTicket, f: StatusFilter): boolean {

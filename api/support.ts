@@ -8,10 +8,16 @@ import {
   sendSupportEmails,
   validateSupportRequest,
 } from './_lib/support';
+import { bridgeCreateBody, bridgeTargets, callBridge, isBridgeApp } from './_lib/support-bridge';
 
 /**
  * Public support intake for every product. The /support page posts here, and
  * the product apps can too (their origins are allowed below).
+ *
+ * A request about an app with a live bridge (InfiniTrack, InfiniHerd) goes
+ * into that app's own Support Inbox, so it is one thread in both places. If
+ * the app cannot be reached it is kept here as a ticket instead, so nothing
+ * is lost.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const origin = Array.isArray(req.headers?.origin) ? req.headers.origin[0] : req.headers?.origin;
@@ -42,18 +48,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
+  const ticket = result.data;
+  const forwarded = await forwardToApp(ticket);
+
   const supabase = getSupabaseConfig();
   const email = getSupportEmailConfig();
-  if (!supabase && !email) {
+  if (!forwarded && !supabase && !email) {
     console.error('Support intake has neither Supabase nor email configured.');
     res.status(500).json({ error: 'Support requests are temporarily unavailable. Please email info@infinityservicesmn.com.' });
     return;
   }
 
-  const ticket = result.data;
   let number: number | null = null;
-  let saved = false;
-  if (supabase) {
+  let saved = forwarded;
+  if (supabase && !forwarded) {
     try {
       number = await saveTicket(ticket, supabase);
       saved = true;
@@ -77,4 +85,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
   res.status(200).json({ ok: true, ticket: number });
+}
+
+/** Puts the request in the app's Support Inbox. One retry, with the same id, so it cannot land twice. */
+async function forwardToApp(ticket: Parameters<typeof bridgeCreateBody>[0]): Promise<boolean> {
+  if (!isBridgeApp(ticket.product)) return false;
+  const target = bridgeTargets()[ticket.product];
+  if (!target) return false;
+  const body = bridgeCreateBody(ticket);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await callBridge(target, 'bridge-create', body, fetch, 6_000);
+      return true;
+    } catch (err) {
+      console.error(`Forwarding a support request to ${ticket.product} failed (attempt ${attempt}):`, err instanceof Error ? err.message : err);
+    }
+  }
+  return false;
 }

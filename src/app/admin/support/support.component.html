@@ -1,8 +1,11 @@
 <div class="page-head">
   <h1>Support</h1>
   <div class="filters tabs-row" role="tablist" aria-label="Support sections">
+    <button type="button" role="tab" class="chip-btn" [class.on]="tab() === 'apps'" [attr.aria-selected]="tab() === 'apps'" (click)="setTab('apps')">
+      In the apps@if (appsWaiting()) { ({{ appsWaiting() }}) }
+    </button>
     <button type="button" role="tab" class="chip-btn" [class.on]="tab() === 'tickets'" [attr.aria-selected]="tab() === 'tickets'" (click)="setTab('tickets')">
-      Tickets
+      Website tickets
     </button>
     <button type="button" role="tab" class="chip-btn" [class.on]="tab() === 'notes'" [attr.aria-selected]="tab() === 'notes'" (click)="setTab('notes')">
       Troubleshooting notes
@@ -20,7 +23,7 @@
       <button type="button" class="link-plain" (click)="productFilter.set(productFilter() === p.value ? 'all' : p.value); articleProduct.set(productFilter())">
         <div class="label">{{ p.label }}</div>
         <div class="value">{{ openByProduct()[p.value] ?? 0 }}</div>
-        <div class="sub">open tickets</div>
+        <div class="sub">open</div>
       </button>
       <div class="quick-links">
         @if (p.url) {
@@ -35,7 +38,15 @@
   }
 </div>
 
-@if (tab() === 'tickets') {
+@if (tab() === 'apps') {
+  <app-admin-app-support
+    [listings]="appListings()"
+    [items]="visibleAppItems()"
+    [loading]="appsLoading()"
+    [includeClosed]="appsIncludeClosed()"
+    (reload)="loadApps($event.includeClosed)"
+  />
+} @else if (tab() === 'tickets') {
   <div class="filters" role="group" aria-label="Filter tickets">
     @for (f of statusFilters; track f.value) {
       <button type="button" class="chip-btn" [class.on]="statusFilter() === f.value" (click)="statusFilter.set(f.value)">
@@ -54,8 +65,8 @@
       <p class="empty">Loading…</p>
     } @else if (visibleTickets().length === 0) {
       <p class="empty">
-        No tickets here. Requests from the <a routerLink="/support">Get help</a> page (and the product apps that
-        link to it) land in this list.
+        No tickets here. Requests from the <a routerLink="/support">Get help</a> page land in this list, except
+        those about InfiniTrack and InfiniHerd, which go straight into that app's inbox and show under In the apps.
       </p>
     } @else {
       <div class="table-wrap">

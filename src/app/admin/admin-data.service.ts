@@ -14,6 +14,10 @@ import type {
   Subscription,
   SupportArticle,
   SupportTicket,
+  AppListing,
+  AppThread,
+  BridgeApp,
+  BridgeItem,
   TimeEntry,
 } from './models';
 
@@ -216,6 +220,23 @@ export class AdminDataService {
 
   async deleteTimeEntry(id: string) {
     unwrap(await this.db.from('time_entries').delete().eq('id', id));
+  }
+
+  // App support, live from each app through /api/support-bridge
+  async appSupport(open = true): Promise<AppListing[]> {
+    return ((await this.callApi('/api/support-bridge', { action: 'list', open })) as { apps: AppListing[] }).apps;
+  }
+
+  async appThread(app: BridgeApp, source: BridgeItem['source'], id: string): Promise<AppThread> {
+    return (await this.callApi('/api/support-bridge', { action: 'thread', app, source, id })) as AppThread;
+  }
+
+  async appReply(app: BridgeApp, source: BridgeItem['source'], id: string, body: string) {
+    await this.callApi('/api/support-bridge', { action: 'reply', app, source, id, body });
+  }
+
+  async appStatus(app: BridgeApp, source: BridgeItem['source'], id: string, status: string) {
+    await this.callApi('/api/support-bridge', { action: 'status', app, source, id, status });
   }
 
   // Support hub
