@@ -14,10 +14,10 @@ export interface Project {
 export const PROJECTS: Project[] = [
   {
     name: 'InfiniTrack',
-    status: 'beta',
+    status: 'live',
     tagline: 'Inventory and cost tracking for small sellers',
     description:
-      "I built InfiniTrack to keep stock counts, costs, and an online store in sync without spreadsheets. It handles FIFO cost of goods sold, barcodes, and a Wix storefront connection, so the numbers stay right while you get on with selling. It's in beta now, with the full launch planned for January.",
+      "I built InfiniTrack to keep stock counts, costs, and an online store in sync without spreadsheets. It handles FIFO cost of goods sold, barcodes, and a Wix storefront connection, so the numbers stay right while you get on with selling. It's live and generally available now, so any small seller can sign up and start using it today.",
     features: [
       'FIFO cost of goods sold, calculated for you',
       'Wix storefront sync',

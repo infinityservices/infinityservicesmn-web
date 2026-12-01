@@ -32,10 +32,12 @@ describe('ProductsComponent', () => {
     expect(hrefs).toEqual(['https://infinitrack.app']);
   });
 
-  it('marks InfiniTrack as in beta', () => {
+  it('marks InfiniTrack as live', () => {
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('.status-beta')?.textContent).toContain('Beta');
-    expect(el.querySelector('.status-live')).toBeNull();
+    expect(el.querySelector('.status-live')?.textContent).toContain('Live');
+    expect(el.querySelector('.status-beta')).toBeNull();
+    expect(el.textContent).toContain('generally available');
+    expect(el.textContent).not.toContain('in beta');
   });
 
   it('marks InfiniHerd as coming soon with a beta signup link', () => {
