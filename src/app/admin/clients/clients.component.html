@@ -82,7 +82,7 @@
                 }
               </td>
               <td class="muted">
-                {{ client.square_customer_id ? 'Square' : '' }}
+                {{ client.square_customer_id ? 'Square (old)' : '' }}
                 {{ client.square_customer_id && client.stripe_customer_id ? '·' : '' }}
                 {{ client.stripe_customer_id ? 'Stripe' : '' }}
                 @if (!client.square_customer_id && !client.stripe_customer_id) {

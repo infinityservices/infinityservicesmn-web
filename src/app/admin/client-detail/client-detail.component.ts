@@ -184,11 +184,11 @@ export class ClientDetailComponent implements OnInit {
   async sendInvoice(invoice: Invoice) {
     const who = this.client()?.email ?? 'the client';
     const amount = invoice.amount != null ? `$${invoice.amount.toLocaleString('en-US')} ` : '';
-    if (!confirm(`Send the ${amount}invoice “${invoice.title ?? ''}” to ${who}? Square emails it right away.`)) {
+    if (!confirm(`Send the ${amount}invoice “${invoice.title ?? ''}” to ${who}? Stripe emails it right away.`)) {
       return;
     }
     await this.run(async () => {
-      await this.data.sendInvoice(invoice.square_invoice_id);
+      await this.data.sendInvoice(invoice.stripe_invoice_id!);
       await this.refreshBilling();
     });
   }
@@ -197,17 +197,20 @@ export class ClientDetailComponent implements OnInit {
     const sent = invoice.status !== 'draft';
     const label = `“${invoice.title ?? 'this invoice'}”`;
     const question = sent
-      ? `Cancel ${label}? Square tells the client it was canceled, and it can't be undone.`
+      ? `Cancel ${label}? Stripe voids it, and it can't be undone.`
       : `Delete the draft ${label}? It was never sent.`;
     if (!confirm(question)) return;
     await this.run(async () => {
-      await this.data.cancelInvoice(invoice.square_invoice_id);
+      await this.data.cancelInvoice(invoice.stripe_invoice_id!);
       await this.refreshBilling();
     });
   }
 
-  async refreshFromSquare() {
-    const ids = this.invoices().map((i) => i.square_invoice_id).slice(0, 50);
+  async refreshFromStripe() {
+    const ids = this.invoices()
+      .map((i) => i.stripe_invoice_id)
+      .filter((id): id is string => Boolean(id))
+      .slice(0, 50);
     if (!ids.length) return;
     await this.run(async () => {
       await this.data.refreshInvoices(ids);
@@ -221,9 +224,9 @@ export class ClientDetailComponent implements OnInit {
       this.data.invoices(this.id),
       this.data.activity({ clientId: this.id }),
     ]);
-    // Creating an invoice can link a new Square customer ID to the client.
-    this.client.update((c) => (c ? { ...c, square_customer_id: client.square_customer_id } : c));
-    this.form.square_customer_id = client.square_customer_id;
+    // Creating an invoice can link a new Stripe customer ID to the client.
+    this.client.update((c) => (c ? { ...c, stripe_customer_id: client.stripe_customer_id } : c));
+    this.form.stripe_customer_id = client.stripe_customer_id;
     this.invoices.set(invoices);
     this.activity.set(activity);
   }

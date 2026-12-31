@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { invoiceRow, type SquareInvoice } from './square';
+import {
+  INVOICE_SOURCE,
+  StripeApi,
+  StripeError,
+  stripeInvoiceRow,
+  type StripeInvoice,
+} from './stripe';
 import { eq, type SupabaseRest } from './supabase-rest';
 
 /** Jobs at or above this amount are billed 50% up front, 50% on completion. */
@@ -11,7 +17,6 @@ export const SPLIT_THRESHOLD = 500;
  */
 export const DEFAULT_PUBLISHABLE_KEY = 'sb_publishable_e6cm95-aqZtNaGSophD8zg_fO7aisnK';
 
-const SQUARE_VERSION = '2025-10-16';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -47,73 +52,12 @@ export async function assertAdmin(
   }
 }
 
-export interface SquareConfig {
-  accessToken: string;
-  locationId?: string;
-  sandbox: boolean;
-}
-
-export function getSquareConfig(env: NodeJS.ProcessEnv = process.env): SquareConfig | null {
-  const accessToken = env['SQUARE_ACCESS_TOKEN'];
-  if (!accessToken) return null;
-  return {
-    accessToken,
-    locationId: env['SQUARE_LOCATION_ID'] || undefined,
-    sandbox: env['SQUARE_ENVIRONMENT'] === 'sandbox',
-  };
-}
-
-/** Thin Square REST client: just the calls invoicing needs. */
-export class SquareApi {
-  constructor(
-    private readonly config: SquareConfig,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-
-  private get base() {
-    return this.config.sandbox
-      ? 'https://connect.squareupsandbox.com/v2'
-      : 'https://connect.squareup.com/v2';
-  }
-
-  async request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
-    const res = await this.fetchImpl(`${this.base}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.config.accessToken}`,
-        'Square-Version': SQUARE_VERSION,
-        'Content-Type': 'application/json',
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const json = (await res.json().catch(() => ({}))) as {
-      errors?: Array<{ detail?: string; code?: string }>;
-    };
-    if (!res.ok) {
-      const detail = json.errors?.[0]?.detail ?? json.errors?.[0]?.code ?? `HTTP ${res.status}`;
-      throw new HttpError(res.status === 404 ? 404 : 502, `Square said: ${detail}`);
-    }
-    return json as T;
-  }
-
-  /** The configured location, or the account's first active one. */
-  async locationId(): Promise<string> {
-    if (this.config.locationId) return this.config.locationId;
-    const { locations = [] } = await this.request<{
-      locations?: Array<{ id: string; status?: string }>;
-    }>('GET', '/locations');
-    const location = locations.find((l) => l.status === 'ACTIVE') ?? locations[0];
-    if (!location) throw new HttpError(502, 'Your Square account has no locations.');
-    return location.id;
-  }
-}
-
 interface ClientRow {
   id: string;
   name: string;
   business: string | null;
   email: string | null;
-  square_customer_id: string | null;
+  stripe_customer_id: string | null;
 }
 
 interface ProjectRow {
@@ -165,69 +109,86 @@ export function parseCreateInput(input: CreateInvoiceInput, today: string) {
   return { projectId, cents, split, depositDue, balanceDue, description };
 }
 
-/** Square payment requests: one balance, or a 50% deposit plus the balance. */
-export function paymentRequests(split: boolean, depositDue: string, balanceDue: string) {
-  const balance = { request_type: 'BALANCE', due_date: balanceDue, tipping_enabled: false };
-  if (!split) return [balance];
+/** One invoice to create: the whole job, or one half of a 50/50 split. */
+export interface InvoicePart {
+  part: 'full' | 'deposit' | 'balance';
+  cents: number;
+  dueDate: string;
+}
+
+/** The full amount, or a 50% deposit plus the balance (the odd cent goes on the deposit). */
+export function invoiceParts(
+  cents: number,
+  split: boolean,
+  depositDue: string,
+  balanceDue: string,
+): InvoicePart[] {
+  if (!split) return [{ part: 'full', cents, dueDate: balanceDue }];
+  const deposit = Math.ceil(cents / 2);
   return [
-    {
-      request_type: 'DEPOSIT',
-      due_date: depositDue,
-      percentage_requested: '50',
-      tipping_enabled: false,
-    },
-    balance,
+    { part: 'deposit', cents: deposit, dueDate: depositDue },
+    { part: 'balance', cents: cents - deposit, dueDate: balanceDue },
   ];
 }
 
-/** Finds or creates the client's Square customer, and remembers it on the client. */
-async function squareCustomerFor(
+/** End of the due day in Minnesota, as Stripe's Unix due_date (05:00 UTC the next day). */
+export function dueTimestamp(date: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d + 1, 5, 0) / 1000);
+}
+
+const PART_LABEL: Record<InvoicePart['part'], string> = {
+  full: '',
+  deposit: ' (50% deposit)',
+  balance: ' (50% on completion)',
+};
+
+/** Finds or creates the client's Stripe customer, and remembers it on the client. */
+async function stripeCustomerFor(
   client: ClientRow,
-  square: SquareApi,
+  stripe: StripeApi,
   db: SupabaseRest,
 ): Promise<string> {
-  if (client.square_customer_id) return client.square_customer_id;
+  if (client.stripe_customer_id) return client.stripe_customer_id;
   if (!client.email)
-    throw new HttpError(400, 'Add an email for this client first, so Square can send the invoice.');
+    throw new HttpError(400, 'Add an email for this client first, so Stripe can send the invoice.');
 
-  const found = await square.request<{ customers?: Array<{ id: string }> }>(
-    'POST',
-    '/customers/search',
-    {
-      query: { filter: { email_address: { exact: client.email } } },
-      limit: 1,
-    },
-  );
-  let customerId = found.customers?.[0]?.id;
+  const found = await stripe.request<{ data?: Array<{ id: string }> }>('GET', '/customers', {
+    email: client.email,
+    limit: 1,
+  });
+  let customerId = found.data?.[0]?.id;
   if (!customerId) {
-    const [given, ...rest] = client.name.trim().split(/\s+/);
-    const created = await square.request<{ customer: { id: string } }>('POST', '/customers', {
-      idempotency_key: randomUUID(),
-      given_name: given,
-      family_name: rest.join(' ') || undefined,
-      company_name: client.business ?? undefined,
-      email_address: client.email,
-      reference_id: client.id,
-    });
-    customerId = created.customer.id;
+    const created = await stripe.request<{ id: string }>(
+      'POST',
+      '/customers',
+      {
+        name: client.business ? `${client.name} (${client.business})` : client.name,
+        email: client.email,
+        metadata: { client_id: client.id, source: INVOICE_SOURCE },
+      },
+      randomUUID(),
+    );
+    customerId = created.id;
   }
-  await db.update('clients', `id=${eq(client.id)}`, { square_customer_id: customerId });
+  await db.update('clients', `id=${eq(client.id)}`, { stripe_customer_id: customerId });
   return customerId;
 }
 
 /**
- * Creates a draft Square invoice for a project. Nothing is emailed until the
- * admin sends it (see sendInvoice), so it can be reviewed in Square first.
+ * Creates draft Stripe invoices for a project: one, or a deposit and a balance
+ * invoice for a 50/50 split. Nothing is emailed until the admin sends each one
+ * (see sendInvoice), so they can be reviewed in Stripe first.
  */
 export async function createProjectInvoice(
   input: CreateInvoiceInput,
-  deps: { square: SquareApi; db: SupabaseRest; today: string },
+  deps: { stripe: StripeApi; db: SupabaseRest; today: string },
 ) {
   const req = parseCreateInput(input, deps.today);
-  const { square, db } = deps;
+  const { stripe, db } = deps;
 
   const [project] = await db.select<ProjectRow>(
-    `projects?select=id,title,quoted_amount,client_id,clients(id,name,business,email,square_customer_id)&id=${eq(req.projectId)}`,
+    `projects?select=id,title,quoted_amount,client_id,clients(id,name,business,email,stripe_customer_id)&id=${eq(req.projectId)}`,
   );
   if (!project?.clients) throw new HttpError(404, 'That project no longer exists.');
 
@@ -238,185 +199,212 @@ export async function createProjectInvoice(
     const label = open[0].invoice_number
       ? `#${open[0].invoice_number}`
       : `a ${open[0].status} invoice`;
-    throw new HttpError(
-      409,
-      `This project already has ${label}. Cancel it in Square to make a new one.`,
-    );
+    throw new HttpError(409, `This project already has ${label}. Cancel it to make a new one.`);
   }
 
-  const customerId = await squareCustomerFor(project.clients, square, db);
-  const locationId = await square.locationId();
+  const customerId = await stripeCustomerFor(project.clients, stripe, db);
+  const created: string[] = [];
+  for (const part of invoiceParts(req.cents, req.split, req.depositDue, req.balanceDue)) {
+    const title = `${project.title}${PART_LABEL[part.part]}`.slice(0, 255);
+    const draft = await stripe.request<StripeInvoice>(
+      'POST',
+      '/invoices',
+      {
+        customer: customerId,
+        collection_method: 'send_invoice',
+        due_date: dueTimestamp(part.dueDate),
+        auto_advance: false,
+        pending_invoice_items_behavior: 'exclude',
+        description: req.description ?? undefined,
+        metadata: { source: INVOICE_SOURCE, project_id: project.id, part: part.part, title },
+      },
+      randomUUID(),
+    );
+    await stripe.request(
+      'POST',
+      '/invoiceitems',
+      {
+        customer: customerId,
+        invoice: draft.id,
+        amount: part.cents,
+        currency: 'usd',
+        description: title,
+      },
+      randomUUID(),
+    );
+    const invoice = await stripe.request<StripeInvoice>('GET', invoicePath(draft.id));
+    const row = { ...stripeInvoiceRow(invoice), client_id: project.client_id, project_id: project.id };
+    await db.upsert('invoices', row, 'stripe_invoice_id');
+    created.push(invoice.id);
+  }
 
-  const { order } = await square.request<{ order: { id: string } }>('POST', '/orders', {
-    idempotency_key: randomUUID(),
-    order: {
-      location_id: locationId,
-      customer_id: customerId,
-      reference_id: project.id,
-      line_items: [
-        {
-          name: project.title.slice(0, 500),
-          quantity: '1',
-          base_price_money: { amount: req.cents, currency: 'USD' },
-        },
-      ],
-    },
-  });
-
-  const { invoice } = await square.request<{ invoice: SquareInvoice }>('POST', '/invoices', {
-    idempotency_key: randomUUID(),
-    invoice: {
-      location_id: locationId,
-      order_id: order.id,
-      primary_recipient: { customer_id: customerId },
-      title: project.title.slice(0, 255),
-      description: req.description ?? undefined,
-      delivery_method: 'EMAIL',
-      accepted_payment_methods: { card: true, bank_account: true, square_gift_card: false },
-      payment_requests: paymentRequests(req.split, req.depositDue, req.balanceDue),
-    },
-  });
-
-  const row = { ...invoiceRow(invoice), client_id: project.client_id, project_id: project.id };
-  await db.upsert('invoices', row, 'square_invoice_id');
   await db.insert('activity', {
     client_id: project.client_id,
     project_id: project.id,
     kind: 'note',
-    body: `Drafted a ${formatCents(req.cents)} Square invoice for “${project.title}”${req.split ? ' (50% deposit, 50% on completion)' : ''}.`,
+    body: `Drafted ${req.split ? 'Stripe invoices' : 'a Stripe invoice'} for ${formatCents(req.cents)} for “${project.title}”${req.split ? ' (50% deposit, 50% on completion)' : ''}.`,
   });
-  return { invoiceId: invoice.id, status: row.status };
+  return { invoiceIds: created, status: 'draft' };
 }
 
-const INVOICE_ID = /^[A-Za-z0-9:_-]{1,192}$/;
+const INVOICE_ID = /^in_[A-Za-z0-9]{1,190}$/;
 
-/** Square statuses that can still change, so are worth re-checking. */
-export const OPEN_STATUSES = ['draft', 'unpaid', 'scheduled', 'partially_paid', 'payment_pending'];
+/** Statuses that can still change, so are worth re-checking. */
+export const OPEN_STATUSES = ['draft', 'unpaid', 'partially_paid'];
 
 function invoicePath(id: string) {
   return `/invoices/${encodeURIComponent(id)}`;
 }
 
+function checkId(id: unknown): string {
+  if (typeof id !== 'string' || !INVOICE_ID.test(id)) throw new HttpError(400, 'Missing invoice.');
+  return id;
+}
+
+/** Stripe's errors as HttpErrors, so the handler shows their message. */
+function asHttp(err: unknown): never {
+  if (err instanceof StripeError) throw new HttpError(err.status, err.message);
+  throw err;
+}
+
 /**
- * Re-reads invoices from Square and updates their rows, for when a change made
- * in Square hasn't arrived by webhook. With no IDs, re-checks every invoice
+ * Re-reads invoices from Stripe and updates their rows, for when a change made
+ * in Stripe hasn't arrived by webhook. With no IDs, re-checks every invoice
  * that is still open. Returns how many rows changed status.
  */
 export async function refreshInvoices(
-  squareInvoiceIds: unknown,
-  deps: { square: SquareApi; db: SupabaseRest },
+  stripeInvoiceIds: unknown,
+  deps: { stripe: StripeApi; db: SupabaseRest },
 ) {
-  const { square, db } = deps;
-  let rows: Array<{ square_invoice_id: string; status: string }>;
-  if (Array.isArray(squareInvoiceIds) && squareInvoiceIds.length) {
-    const ids = squareInvoiceIds.filter((id): id is string => typeof id === 'string' && INVOICE_ID.test(id));
-    if (ids.length !== squareInvoiceIds.length || ids.length > 50) throw new HttpError(400, 'Bad invoice list.');
+  const { stripe, db } = deps;
+  let rows: Array<{ stripe_invoice_id: string; status: string }>;
+  if (Array.isArray(stripeInvoiceIds) && stripeInvoiceIds.length) {
+    const ids = stripeInvoiceIds.filter(
+      (id): id is string => typeof id === 'string' && INVOICE_ID.test(id),
+    );
+    if (ids.length !== stripeInvoiceIds.length || ids.length > 50)
+      throw new HttpError(400, 'Bad invoice list.');
     rows = await db.select(
-      `invoices?select=square_invoice_id,status&square_invoice_id=in.(${ids.map((id) => `"${id}"`).join(',')})`,
+      `invoices?select=stripe_invoice_id,status&stripe_invoice_id=in.(${ids.map((id) => `"${id}"`).join(',')})`,
     );
   } else {
     rows = await db.select(
-      `invoices?select=square_invoice_id,status&status=in.(${OPEN_STATUSES.join(',')})&limit=50`,
+      `invoices?select=stripe_invoice_id,status&stripe_invoice_id=not.is.null&status=in.(${OPEN_STATUSES.join(',')})&limit=50`,
     );
   }
 
   let changed = 0;
   for (const row of rows) {
     try {
-      const { invoice } = await square.request<{ invoice: SquareInvoice }>('GET', invoicePath(row.square_invoice_id));
-      const fresh = invoiceRow(invoice);
+      const invoice = await stripe.request<StripeInvoice>('GET', invoicePath(row.stripe_invoice_id));
+      const fresh = stripeInvoiceRow(invoice);
       if (fresh.status !== row.status) changed++;
-      await db.upsert('invoices', fresh, 'square_invoice_id');
+      await db.upsert('invoices', fresh, 'stripe_invoice_id');
     } catch (err) {
-      // Deleted drafts no longer exist in Square.
-      if (err instanceof HttpError && err.status === 404 && row.status === 'draft') {
-        await db.update('invoices', `square_invoice_id=${eq(row.square_invoice_id)}`, { status: 'canceled' });
+      // Deleted drafts no longer exist in Stripe.
+      if (err instanceof StripeError && err.status === 404 && row.status === 'draft') {
+        await db.update('invoices', `stripe_invoice_id=${eq(row.stripe_invoice_id)}`, {
+          status: 'canceled',
+        });
         changed++;
         continue;
       }
-      throw err;
+      asHttp(err);
     }
   }
   return { checked: rows.length, changed };
 }
 
-/**
- * Cancels an invoice in Square. Sent invoices are canceled (Square tells the
- * client); drafts were never sent, so they are deleted instead.
- */
-export async function cancelInvoice(squareInvoiceId: unknown, deps: { square: SquareApi; db: SupabaseRest }) {
-  if (typeof squareInvoiceId !== 'string' || !INVOICE_ID.test(squareInvoiceId)) {
-    throw new HttpError(400, 'Missing invoice.');
-  }
-  const { square, db } = deps;
-  const [known] = await db.select<{ client_id: string | null; project_id: string | null; title: string | null }>(
-    `invoices?select=client_id,project_id,title&square_invoice_id=${eq(squareInvoiceId)}`,
-  );
-  if (!known) throw new HttpError(404, 'That invoice is not in the admin.');
-
-  const path = invoicePath(squareInvoiceId);
-  const { invoice: current } = await square.request<{ invoice: SquareInvoice & { version?: number } }>('GET', path);
-  const status = (current.status ?? '').toUpperCase();
-
-  let note: string;
-  if (status === 'CANCELED') {
-    note = '';
-  } else if (status === 'DRAFT') {
-    await square.request('DELETE', `${path}?version=${current.version ?? 0}`);
-    note = `Deleted draft invoice “${known.title ?? ''}”.`;
-  } else if (['UNPAID', 'SCHEDULED', 'PARTIALLY_PAID'].includes(status)) {
-    await square.request('POST', `${path}/cancel`, { version: current.version });
-    note = `Canceled invoice${current.invoice_number ? ` #${current.invoice_number}` : ''} “${known.title ?? ''}”.`;
-  } else {
-    throw new HttpError(409, `A ${status.toLowerCase().replace('_', ' ')} invoice can't be canceled. Refund it in Square instead.`);
-  }
-
-  await db.update('invoices', `square_invoice_id=${eq(squareInvoiceId)}`, { status: 'canceled' });
-  if (note && known.client_id) {
-    await db.insert('activity', { client_id: known.client_id, project_id: known.project_id, kind: 'note', body: note });
-  }
-  return { status: 'canceled' };
+interface KnownInvoice {
+  client_id: string | null;
+  project_id: string | null;
+  title: string | null;
 }
 
-/** Publishes a draft invoice, which makes Square email it to the client. */
-export async function sendInvoice(
-  squareInvoiceId: unknown,
-  deps: { square: SquareApi; db: SupabaseRest },
-) {
-  if (typeof squareInvoiceId !== 'string' || !INVOICE_ID.test(squareInvoiceId)) {
-    throw new HttpError(400, 'Missing invoice.');
-  }
-  const { square, db } = deps;
-  const [known] = await db.select<{
-    client_id: string | null;
-    project_id: string | null;
-    title: string | null;
-  }>(`invoices?select=client_id,project_id,title&square_invoice_id=${eq(squareInvoiceId)}`);
+async function knownInvoice(db: SupabaseRest, id: string): Promise<KnownInvoice> {
+  const [known] = await db.select<KnownInvoice>(
+    `invoices?select=client_id,project_id,title&stripe_invoice_id=${eq(id)}`,
+  );
   if (!known) throw new HttpError(404, 'That invoice is not in the admin.');
+  return known;
+}
 
-  const path = invoicePath(squareInvoiceId);
-  const { invoice: current } = await square.request<{
-    invoice: SquareInvoice & { version?: number };
-  }>('GET', path);
-  if (current.status !== 'DRAFT') throw new HttpError(409, 'This invoice was already sent.');
+/**
+ * Cancels an invoice in Stripe. Sent invoices are voided; drafts were never
+ * sent, so they are deleted instead.
+ */
+export async function cancelInvoice(
+  stripeInvoiceId: unknown,
+  deps: { stripe: StripeApi; db: SupabaseRest },
+) {
+  const id = checkId(stripeInvoiceId);
+  const { stripe, db } = deps;
+  const known = await knownInvoice(db, id);
 
-  const { invoice } = await square.request<{ invoice: SquareInvoice }>('POST', `${path}/publish`, {
-    version: current.version,
-    idempotency_key: randomUUID(),
-  });
-  await db.upsert('invoices', invoiceRow(invoice), 'square_invoice_id');
-  if (known.client_id) {
-    await db.insert('activity', {
-      client_id: known.client_id,
-      project_id: known.project_id,
-      kind: 'email',
-      body: `Sent invoice${invoice.invoice_number ? ` #${invoice.invoice_number}` : ''} “${known.title ?? ''}” through Square.`,
-    });
+  try {
+    const path = invoicePath(id);
+    const current = await stripe.request<StripeInvoice>('GET', path);
+    let note = '';
+    if (current.status === 'draft') {
+      await stripe.request('DELETE', path);
+      note = `Deleted draft invoice “${known.title ?? ''}”.`;
+    } else if (current.status === 'open' && !current.amount_paid) {
+      await stripe.request('POST', `${path}/void`);
+      note = `Canceled invoice${current.number ? ` #${current.number}` : ''} “${known.title ?? ''}”.`;
+    } else if (current.status !== 'void') {
+      throw new HttpError(
+        409,
+        current.status === 'open'
+          ? "This invoice is partly paid, so it can't be canceled. Issue a credit note in Stripe instead."
+          : `A ${current.status} invoice can't be canceled. Refund it in Stripe instead.`,
+      );
+    }
+
+    await db.update('invoices', `stripe_invoice_id=${eq(id)}`, { status: 'canceled' });
+    if (note && known.client_id) {
+      await db.insert('activity', {
+        client_id: known.client_id,
+        project_id: known.project_id,
+        kind: 'note',
+        body: note,
+      });
+    }
+    return { status: 'canceled' };
+  } catch (err) {
+    asHttp(err);
   }
-  return {
-    status: (invoice.status ?? 'unknown').toLowerCase(),
-    publicUrl: invoice.public_url ?? null,
-  };
+}
+
+/** Finalizes a draft invoice and has Stripe email it to the client. */
+export async function sendInvoice(
+  stripeInvoiceId: unknown,
+  deps: { stripe: StripeApi; db: SupabaseRest },
+) {
+  const id = checkId(stripeInvoiceId);
+  const { stripe, db } = deps;
+  const known = await knownInvoice(db, id);
+
+  try {
+    const path = invoicePath(id);
+    const current = await stripe.request<StripeInvoice>('GET', path);
+    if (current.status !== 'draft') throw new HttpError(409, 'This invoice was already sent.');
+
+    await stripe.request('POST', `${path}/finalize`, { auto_advance: false }, randomUUID());
+    const invoice = await stripe.request<StripeInvoice>('POST', `${path}/send`, {}, randomUUID());
+    const row = stripeInvoiceRow(invoice);
+    await db.upsert('invoices', row, 'stripe_invoice_id');
+    if (known.client_id) {
+      await db.insert('activity', {
+        client_id: known.client_id,
+        project_id: known.project_id,
+        kind: 'email',
+        body: `Sent invoice${invoice.number ? ` #${invoice.number}` : ''} “${known.title ?? ''}” through Stripe.`,
+      });
+    }
+    return { status: row.status, publicUrl: row.public_url };
+  } catch (err) {
+    asHttp(err);
+  }
 }
 
 function formatCents(cents: number): string {

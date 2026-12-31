@@ -2,24 +2,23 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import {
   DEFAULT_PUBLISHABLE_KEY,
   HttpError,
-  SquareApi,
   assertAdmin,
   cancelInvoice,
   createProjectInvoice,
-  getSquareConfig,
   refreshInvoices,
   sendInvoice,
 } from './_lib/project-invoice';
 import { getSupabaseConfig } from './_lib/save-lead';
+import { StripeApi, getStripeConfig } from './_lib/stripe';
 import { SupabaseRest } from './_lib/supabase-rest';
 
 /**
- * Admin-only Square invoicing.
+ * Admin-only Stripe invoicing for job work.
  * - { action: 'create', projectId, amount, split, depositDue, balanceDue, description }
- *   creates a draft invoice for a project.
- * - { action: 'send', invoiceId } publishes a draft, so Square emails it.
- * - { action: 'cancel', invoiceId } cancels a sent invoice or deletes a draft.
- * - { action: 'refresh', invoiceIds? } re-reads invoices from Square (all open ones if omitted).
+ *   creates draft invoices for a project (two for a 50/50 split).
+ * - { action: 'send', invoiceId } finalizes a draft, and Stripe emails it.
+ * - { action: 'cancel', invoiceId } voids a sent invoice or deletes a draft.
+ * - { action: 'refresh', invoiceIds? } re-reads invoices from Stripe (all open ones if omitted).
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
@@ -28,9 +27,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const supabase = getSupabaseConfig();
-  const squareConfig = getSquareConfig();
-  if (!supabase || !squareConfig) {
-    res.status(500).json({ error: 'Square invoicing is not set up yet (SQUARE_ACCESS_TOKEN is missing).' });
+  const stripeConfig = getStripeConfig();
+  if (!supabase || !stripeConfig) {
+    res.status(500).json({ error: 'Stripe invoicing is not set up yet (STRIPE_SECRET_KEY is missing).' });
     return;
   }
 
@@ -43,7 +42,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       supabase.url,
       process.env['SUPABASE_PUBLISHABLE_KEY'] || DEFAULT_PUBLISHABLE_KEY,
     );
-    const deps = { square: new SquareApi(squareConfig), db: new SupabaseRest(supabase) };
+    const deps = { stripe: new StripeApi(stripeConfig), db: new SupabaseRest(supabase) };
     if (body['action'] === 'send') {
       res.status(200).json(await sendInvoice(body['invoiceId'], deps));
     } else if (body['action'] === 'cancel') {
@@ -74,7 +73,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return;
     }
     console.error('Project invoice failed:', err);
-    res.status(500).json({ error: 'Something went wrong talking to Square.' });
+    res.status(500).json({ error: 'Something went wrong talking to Stripe.' });
   }
 }
 

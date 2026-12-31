@@ -77,8 +77,8 @@ export class BillingComponent implements OnInit {
     }
   }
 
-  /** Re-reads every open invoice from Square, for changes the webhook missed. */
-  async refreshFromSquare() {
+  /** Re-reads every open invoice from Stripe, for changes the webhook missed. */
+  async refreshFromStripe() {
     this.error.set('');
     this.refreshNote.set('');
     this.refreshing.set(true);
@@ -89,7 +89,7 @@ export class BillingComponent implements OnInit {
         checked === 0 ? 'No open invoices to check.' : `Checked ${checked}; ${changed} changed.`,
       );
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Could not refresh from Square.');
+      this.error.set(err instanceof Error ? err.message : 'Could not refresh from Stripe.');
     } finally {
       this.refreshing.set(false);
     }
