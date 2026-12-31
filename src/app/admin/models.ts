@@ -59,8 +59,10 @@ export interface Activity {
 
 export interface Invoice {
   id: string;
-  square_invoice_id: string;
+  square_invoice_id: string | null;
   square_customer_id: string | null;
+  stripe_invoice_id: string | null;
+  stripe_customer_id: string | null;
   client_id: string | null;
   project_id: string | null;
   invoice_number: string | null;

@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   HttpError,
-  SquareApi,
   assertAdmin,
   cancelInvoice,
   createProjectInvoice,
+  dueTimestamp,
+  invoiceParts,
   parseCreateInput,
-  paymentRequests,
   refreshInvoices,
   sendInvoice,
 } from './project-invoice';
+import { StripeApi } from './stripe';
 import type { SupabaseRest } from './supabase-rest';
 
 const TODAY = '2026-11-05';
@@ -31,18 +32,20 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-/** A fake Square API that answers by path and records every call. */
-function fakeSquare(routes: Record<string, unknown>) {
-  const calls: Array<{ method: string; path: string; body: any }> = [];
+/** A fake Stripe API that answers by method + path and records every call. */
+function fakeStripe(routes: Record<string, unknown | unknown[]>) {
+  const calls: Array<{ method: string; path: string; body: URLSearchParams; headers: Record<string, string> }> = [];
+  const queues = new Map(Object.entries(routes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : [v]]));
   const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const path = String(url).replace('https://connect.squareup.com/v2', '');
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    calls.push({ method: init?.method ?? 'GET', path, body });
-    const key = `${init?.method ?? 'GET'} ${path}`;
-    if (!(key in routes)) return json({ errors: [{ detail: `no route ${key}` }] }, 404);
-    return json(routes[key]);
+    const full = String(url).replace('https://api.stripe.com/v1', '');
+    const path = full.split('?')[0];
+    const method = init?.method ?? 'GET';
+    calls.push({ method, path, body: new URLSearchParams(String(init?.body ?? '')), headers: init?.headers as Record<string, string> });
+    const queue = queues.get(`${method} ${path}`);
+    if (!queue?.length) return json({ error: { message: `No such route ${method} ${path}` } }, 404);
+    return json(queue.length > 1 ? queue.shift() : queue[0]);
   });
-  return { api: new SquareApi({ accessToken: 'tok', sandbox: false }, fetchImpl as typeof fetch), calls };
+  return { api: new StripeApi({ secretKey: 'sk_test' }, fetchImpl as typeof fetch), calls };
 }
 
 const input = (over: Record<string, unknown> = {}) => ({
@@ -72,16 +75,24 @@ describe('parseCreateInput', () => {
   });
 });
 
-describe('paymentRequests', () => {
-  it('asks for a 50% deposit then the balance when split', () => {
-    expect(paymentRequests(true, TODAY, '2026-11-30')).toEqual([
-      { request_type: 'DEPOSIT', due_date: TODAY, percentage_requested: '50', tipping_enabled: false },
-      { request_type: 'BALANCE', due_date: '2026-11-30', tipping_enabled: false },
+describe('invoiceParts', () => {
+  it('splits into a deposit and a balance, odd cent on the deposit', () => {
+    expect(invoiceParts(80001, true, TODAY, '2026-11-30')).toEqual([
+      { part: 'deposit', cents: 40001, dueDate: TODAY },
+      { part: 'balance', cents: 40000, dueDate: '2026-11-30' },
     ]);
   });
 
-  it('asks for one payment otherwise', () => {
-    expect(paymentRequests(false, TODAY, '2026-11-30')).toHaveLength(1);
+  it('is one invoice when not split', () => {
+    expect(invoiceParts(30000, false, TODAY, '2026-11-30')).toEqual([
+      { part: 'full', cents: 30000, dueDate: '2026-11-30' },
+    ]);
+  });
+});
+
+describe('dueTimestamp', () => {
+  it('is the end of the due day in Minnesota', () => {
+    expect(new Date(dueTimestamp('2026-11-30') * 1000).toISOString()).toBe('2026-12-01T05:00:00.000Z');
   });
 });
 
@@ -111,192 +122,229 @@ const project = (client: Record<string, unknown> = {}) => ({
   title: 'Booking page',
   quoted_amount: 800,
   client_id: CLIENT_ID,
-  clients: { id: CLIENT_ID, name: 'Ann Lee', business: 'Lee Farms', email: 'ann@example.com', square_customer_id: null, ...client },
+  clients: { id: CLIENT_ID, name: 'Ann Lee', business: 'Lee Farms', email: 'ann@example.com', stripe_customer_id: null, ...client },
 });
 
-const draftInvoice = {
-  id: 'inv:1',
-  status: 'DRAFT',
-  title: 'Booking page',
-  primary_recipient: { customer_id: 'CUST1', email_address: 'ann@example.com' },
-  payment_requests: [{ computed_amount_money: { amount: 40000 } }, { computed_amount_money: { amount: 40000 } }],
-};
+const draft = (id: string, cents: number, over: Record<string, unknown> = {}) => ({
+  id,
+  customer: 'cus_1',
+  status: 'draft',
+  total: cents,
+  amount_paid: 0,
+  metadata: { title: 'Booking page' },
+  ...over,
+});
 
 describe('createProjectInvoice', () => {
-  it('creates the Square customer, order and a split draft invoice, then records it', async () => {
+  it('creates the Stripe customer and two draft invoices for a split job', async () => {
     const db = fakeDb([[project()], []]);
-    const { api, calls } = fakeSquare({
-      'POST /customers/search': {},
-      'POST /customers': { customer: { id: 'CUST1' } },
-      'GET /locations': { locations: [{ id: 'LOC1', status: 'ACTIVE' }] },
-      'POST /orders': { order: { id: 'ORD1' } },
-      'POST /invoices': { invoice: draftInvoice },
+    const { api, calls } = fakeStripe({
+      'GET /customers': { data: [] },
+      'POST /customers': { id: 'cus_1' },
+      'POST /invoices': [{ id: 'in_dep' }, { id: 'in_bal' }],
+      'POST /invoiceitems': { id: 'ii_1' },
+      'GET /invoices/in_dep': draft('in_dep', 40000),
+      'GET /invoices/in_bal': draft('in_bal', 40000),
     });
 
-    const result = await createProjectInvoice(input(), { square: api, db, today: TODAY });
+    const result = await createProjectInvoice(input(), { stripe: api, db, today: TODAY });
 
-    expect(result).toEqual({ invoiceId: 'inv:1', status: 'draft' });
+    expect(result).toEqual({ invoiceIds: ['in_dep', 'in_bal'], status: 'draft' });
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
-      'POST /customers/search',
+      'GET /customers',
       'POST /customers',
-      'GET /locations',
-      'POST /orders',
       'POST /invoices',
+      'POST /invoiceitems',
+      'GET /invoices/in_dep',
+      'POST /invoices',
+      'POST /invoiceitems',
+      'GET /invoices/in_bal',
     ]);
-    expect(calls[1].body).toMatchObject({ given_name: 'Ann', family_name: 'Lee', company_name: 'Lee Farms' });
-    expect(calls[3].body.order.line_items[0].base_price_money).toEqual({ amount: 80000, currency: 'USD' });
-    expect(calls[4].body.invoice).toMatchObject({ order_id: 'ORD1', location_id: 'LOC1', delivery_method: 'EMAIL' });
-    expect(calls[4].body.invoice.payment_requests[0].request_type).toBe('DEPOSIT');
-    // No publish call: drafts are never emailed automatically.
-    expect(calls.some((c) => c.path.endsWith('/publish'))).toBe(false);
+    expect(calls[1].body.get('name')).toBe('Ann Lee (Lee Farms)');
+    expect(calls[2].body.get('collection_method')).toBe('send_invoice');
+    expect(calls[2].body.get('auto_advance')).toBe('false');
+    expect(calls[2].body.get('metadata[part]')).toBe('deposit');
+    expect(calls[2].body.get('metadata[title]')).toBe('Booking page (50% deposit)');
+    expect(calls[2].body.get('due_date')).toBe(String(dueTimestamp(TODAY)));
+    expect(calls[3].body.get('amount')).toBe('40000');
+    expect(calls[3].body.get('invoice')).toBe('in_dep');
+    expect(calls[5].body.get('due_date')).toBe(String(dueTimestamp('2026-11-30')));
+    expect(calls[2].headers['Idempotency-Key']).toBeTruthy();
+    // Nothing is finalized or sent: drafts are never emailed automatically.
+    expect(calls.some((c) => c.path.endsWith('/send') || c.path.endsWith('/finalize'))).toBe(false);
 
-    expect(db.update).toHaveBeenCalledWith('clients', `id=eq.${CLIENT_ID}`, { square_customer_id: 'CUST1' });
+    expect(db.update).toHaveBeenCalledWith('clients', `id=eq.${CLIENT_ID}`, { stripe_customer_id: 'cus_1' });
+    expect(db.upsert).toHaveBeenCalledTimes(2);
     expect(db.upsert).toHaveBeenCalledWith(
       'invoices',
-      expect.objectContaining({ square_invoice_id: 'inv:1', client_id: CLIENT_ID, project_id: PROJECT_ID, status: 'draft', amount: 800 }),
-      'square_invoice_id',
+      expect.objectContaining({ stripe_invoice_id: 'in_dep', client_id: CLIENT_ID, project_id: PROJECT_ID, status: 'draft', amount: 400 }),
+      'stripe_invoice_id',
     );
     expect(db.insert).toHaveBeenCalledWith('activity', expect.objectContaining({ project_id: PROJECT_ID }));
   });
 
-  it('reuses a linked Square customer', async () => {
-    const db = fakeDb([[project({ square_customer_id: 'CUST9' })], []]);
-    const { api, calls } = fakeSquare({
-      'GET /locations': { locations: [{ id: 'LOC1', status: 'ACTIVE' }] },
-      'POST /orders': { order: { id: 'ORD1' } },
-      'POST /invoices': { invoice: draftInvoice },
+  it('reuses a linked Stripe customer and makes one invoice when not split', async () => {
+    const db = fakeDb([[project({ stripe_customer_id: 'cus_9' })], []]);
+    const { api, calls } = fakeStripe({
+      'POST /invoices': { id: 'in_1' },
+      'POST /invoiceitems': { id: 'ii_1' },
+      'GET /invoices/in_1': draft('in_1', 80000),
     });
-    await createProjectInvoice(input({ split: false }), { square: api, db, today: TODAY });
+    await createProjectInvoice(input({ split: false }), { stripe: api, db, today: TODAY });
     expect(calls.some((c) => c.path.startsWith('/customers'))).toBe(false);
-    expect(calls.at(-1)!.body.invoice.primary_recipient).toEqual({ customer_id: 'CUST9' });
+    expect(calls[0].body.get('customer')).toBe('cus_9');
+    expect(calls[1].body.get('amount')).toBe('80000');
     expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it('reuses an existing Stripe customer with the same email', async () => {
+    const db = fakeDb([[project()], []]);
+    const { api, calls } = fakeStripe({
+      'GET /customers': { data: [{ id: 'cus_old' }] },
+      'POST /invoices': { id: 'in_1' },
+      'POST /invoiceitems': { id: 'ii_1' },
+      'GET /invoices/in_1': draft('in_1', 80000),
+    });
+    await createProjectInvoice(input({ split: false }), { stripe: api, db, today: TODAY });
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/customers')).toBe(false);
+    expect(db.update).toHaveBeenCalledWith('clients', `id=eq.${CLIENT_ID}`, { stripe_customer_id: 'cus_old' });
   });
 
   it('refuses a second open invoice for the same project', async () => {
     const db = fakeDb([[project()], [{ invoice_number: '0007', status: 'unpaid' }]]);
-    const { api, calls } = fakeSquare({});
-    await expect(createProjectInvoice(input(), { square: api, db, today: TODAY })).rejects.toMatchObject({
+    const { api, calls } = fakeStripe({});
+    await expect(createProjectInvoice(input(), { stripe: api, db, today: TODAY })).rejects.toMatchObject({
       status: 409,
       message: expect.stringContaining('#0007'),
     });
     expect(calls).toHaveLength(0);
   });
 
-  it('needs a client email when there is no Square customer yet', async () => {
+  it('needs a client email when there is no Stripe customer yet', async () => {
     const db = fakeDb([[project({ email: null })], []]);
-    const { api } = fakeSquare({});
-    await expect(createProjectInvoice(input(), { square: api, db, today: TODAY })).rejects.toThrow('Add an email');
-  });
-
-  it('passes Square errors through with their message', async () => {
-    const db = fakeDb([[project({ square_customer_id: 'CUST9' })], []]);
-    const { api } = fakeSquare({ 'GET /locations': { locations: [{ id: 'LOC1' }] } });
-    const err = await createProjectInvoice(input(), { square: api, db, today: TODAY }).catch((e) => e);
-    expect(err).toBeInstanceOf(HttpError);
-    expect(err.status).toBe(404); // Square's not-found; other errors become 502
-    expect(err.message).toContain('Square said');
+    const { api } = fakeStripe({});
+    await expect(createProjectInvoice(input(), { stripe: api, db, today: TODAY })).rejects.toThrow('Add an email');
   });
 });
 
 describe('sendInvoice', () => {
-  it('publishes the current version of a draft and logs it', async () => {
-    const db = fakeDb([[{ client_id: CLIENT_ID, project_id: PROJECT_ID, title: 'Booking page' }]]);
-    const { api, calls } = fakeSquare({
-      'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, version: 3 } },
-      'POST /invoices/inv%3A1/publish': {
-        invoice: { ...draftInvoice, status: 'UNPAID', invoice_number: '0008', public_url: 'https://sq/pay' },
-      },
+  const known = [{ client_id: CLIENT_ID, project_id: PROJECT_ID, title: 'Booking page' }];
+
+  it('finalizes and sends a draft, then logs it', async () => {
+    const db = fakeDb([known]);
+    const { api, calls } = fakeStripe({
+      'GET /invoices/in_1': draft('in_1', 40000),
+      'POST /invoices/in_1/finalize': draft('in_1', 40000, { status: 'open' }),
+      'POST /invoices/in_1/send': draft('in_1', 40000, { status: 'open', number: 'AB-0008', hosted_invoice_url: 'https://pay' }),
     });
-    const result = await sendInvoice('inv:1', { square: api, db });
-    expect(result).toEqual({ status: 'unpaid', publicUrl: 'https://sq/pay' });
-    expect(calls[1].body.version).toBe(3);
-    expect(db.upsert).toHaveBeenCalledWith('invoices', expect.objectContaining({ status: 'unpaid' }), 'square_invoice_id');
+    const result = await sendInvoice('in_1', { stripe: api, db });
+    expect(result).toEqual({ status: 'unpaid', publicUrl: 'https://pay' });
+    expect(calls.map((c) => c.path)).toEqual(['/invoices/in_1', '/invoices/in_1/finalize', '/invoices/in_1/send']);
+    expect(db.upsert).toHaveBeenCalledWith('invoices', expect.objectContaining({ status: 'unpaid', invoice_number: 'AB-0008' }), 'stripe_invoice_id');
     expect(db.insert).toHaveBeenCalledWith('activity', expect.objectContaining({ kind: 'email' }));
   });
 
   it('does not re-send an invoice that is no longer a draft', async () => {
-    const db = fakeDb([[{ client_id: CLIENT_ID, project_id: null, title: 'x' }]]);
-    const { api, calls } = fakeSquare({ 'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, status: 'UNPAID' } } });
-    await expect(sendInvoice('inv:1', { square: api, db })).rejects.toMatchObject({ status: 409 });
+    const db = fakeDb([known]);
+    const { api, calls } = fakeStripe({ 'GET /invoices/in_1': draft('in_1', 1, { status: 'open' }) });
+    await expect(sendInvoice('in_1', { stripe: api, db })).rejects.toMatchObject({ status: 409 });
     expect(calls).toHaveLength(1);
   });
 
   it('only sends invoices the admin knows about', async () => {
-    const { api, calls } = fakeSquare({});
-    await expect(sendInvoice('inv:zzz', { square: api, db: fakeDb([[]]) })).rejects.toMatchObject({ status: 404 });
+    const { api, calls } = fakeStripe({});
+    await expect(sendInvoice('in_zzz', { stripe: api, db: fakeDb([[]]) })).rejects.toMatchObject({ status: 404 });
     expect(calls).toHaveLength(0);
+  });
+
+  it('rejects IDs that are not Stripe invoice IDs', async () => {
+    const { api } = fakeStripe({});
+    await expect(sendInvoice('inv:1', { stripe: api, db: fakeDb([]) })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('passes Stripe errors through with their message', async () => {
+    const db = fakeDb([known]);
+    const { api } = fakeStripe({});
+    const err = await sendInvoice('in_1', { stripe: api, db }).catch((e) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err.message).toContain('Stripe said');
   });
 });
 
 describe('cancelInvoice', () => {
   const known = [{ client_id: CLIENT_ID, project_id: PROJECT_ID, title: 'Booking page' }];
 
-  it('cancels a sent invoice at its current version', async () => {
+  it('voids a sent, unpaid invoice', async () => {
     const db = fakeDb([known]);
-    const { api, calls } = fakeSquare({
-      'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, status: 'UNPAID', version: 4 } },
-      'POST /invoices/inv%3A1/cancel': { invoice: { ...draftInvoice, status: 'CANCELED' } },
+    const { api, calls } = fakeStripe({
+      'GET /invoices/in_1': draft('in_1', 1, { status: 'open', number: 'AB-1' }),
+      'POST /invoices/in_1/void': draft('in_1', 1, { status: 'void' }),
     });
-    expect(await cancelInvoice('inv:1', { square: api, db })).toEqual({ status: 'canceled' });
-    expect(calls[1].body).toEqual({ version: 4 });
-    expect(db.update).toHaveBeenCalledWith('invoices', 'square_invoice_id=eq.inv%3A1', { status: 'canceled' });
+    expect(await cancelInvoice('in_1', { stripe: api, db })).toEqual({ status: 'canceled' });
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['GET /invoices/in_1', 'POST /invoices/in_1/void']);
+    expect(db.update).toHaveBeenCalledWith('invoices', 'stripe_invoice_id=eq.in_1', { status: 'canceled' });
     expect(db.insert).toHaveBeenCalledWith('activity', expect.objectContaining({ kind: 'note' }));
   });
 
   it('deletes a draft instead, since it was never sent', async () => {
     const db = fakeDb([known]);
-    const { api, calls } = fakeSquare({
-      'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, version: 0 } },
-      'DELETE /invoices/inv%3A1?version=0': {},
+    const { api, calls } = fakeStripe({
+      'GET /invoices/in_1': draft('in_1', 1),
+      'DELETE /invoices/in_1': { deleted: true },
     });
-    await cancelInvoice('inv:1', { square: api, db });
+    await cancelInvoice('in_1', { stripe: api, db });
     expect(calls.map((c) => c.method)).toEqual(['GET', 'DELETE']);
-    expect(db.update).toHaveBeenCalledWith('invoices', expect.any(String), { status: 'canceled' });
   });
 
-  it('just records an invoice already canceled in Square', async () => {
+  it('just records an invoice already voided in Stripe', async () => {
     const db = fakeDb([known]);
-    const { api, calls } = fakeSquare({ 'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, status: 'CANCELED' } } });
-    await cancelInvoice('inv:1', { square: api, db });
+    const { api, calls } = fakeStripe({ 'GET /invoices/in_1': draft('in_1', 1, { status: 'void' }) });
+    await cancelInvoice('in_1', { stripe: api, db });
     expect(calls).toHaveLength(1);
     expect(db.update).toHaveBeenCalled();
     expect(db.insert).not.toHaveBeenCalled();
   });
 
-  it('refuses to cancel a paid invoice', async () => {
+  it.each([
+    [{ status: 'paid' }, 'Refund it'],
+    [{ status: 'open', amount_paid: 500 }, 'credit note'],
+  ])('refuses to cancel %o', async (over, message) => {
     const db = fakeDb([known]);
-    const { api } = fakeSquare({ 'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, status: 'PAID' } } });
-    await expect(cancelInvoice('inv:1', { square: api, db })).rejects.toMatchObject({ status: 409 });
+    const { api } = fakeStripe({ 'GET /invoices/in_1': draft('in_1', 1, over) });
+    await expect(cancelInvoice('in_1', { stripe: api, db })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining(message),
+    });
     expect(db.update).not.toHaveBeenCalled();
   });
 });
 
 describe('refreshInvoices', () => {
-  it('re-reads every open invoice and counts status changes', async () => {
+  it('re-reads every open Stripe invoice and counts status changes', async () => {
     const db = fakeDb([
       [
-        { square_invoice_id: 'inv:1', status: 'unpaid' },
-        { square_invoice_id: 'inv:2', status: 'unpaid' },
+        { stripe_invoice_id: 'in_1', status: 'unpaid' },
+        { stripe_invoice_id: 'in_2', status: 'unpaid' },
       ],
     ]);
-    const { api } = fakeSquare({
-      'GET /invoices/inv%3A1': { invoice: { ...draftInvoice, id: 'inv:1', status: 'CANCELED' } },
-      'GET /invoices/inv%3A2': { invoice: { ...draftInvoice, id: 'inv:2', status: 'UNPAID' } },
+    const { api } = fakeStripe({
+      'GET /invoices/in_1': draft('in_1', 1, { status: 'paid' }),
+      'GET /invoices/in_2': draft('in_2', 1, { status: 'open' }),
     });
-    expect(await refreshInvoices(undefined, { square: api, db })).toEqual({ checked: 2, changed: 1 });
-    expect(db.select.mock.calls[0]).toEqual([expect.stringContaining('status=in.(draft,unpaid')]);
-    expect(db.upsert).toHaveBeenCalledWith('invoices', expect.objectContaining({ square_invoice_id: 'inv:1', status: 'canceled' }), 'square_invoice_id');
+    expect(await refreshInvoices(undefined, { stripe: api, db })).toEqual({ checked: 2, changed: 1 });
+    expect(db.select.mock.calls[0]).toEqual([expect.stringContaining('stripe_invoice_id=not.is.null&status=in.(draft,unpaid')]);
+    expect(db.upsert).toHaveBeenCalledWith('invoices', expect.objectContaining({ stripe_invoice_id: 'in_1', status: 'paid' }), 'stripe_invoice_id');
   });
 
-  it('marks a draft deleted in Square as canceled', async () => {
-    const db = fakeDb([[{ square_invoice_id: 'inv:1', status: 'draft' }]]);
-    const { api } = fakeSquare({});
-    expect(await refreshInvoices(['inv:1'], { square: api, db })).toEqual({ checked: 1, changed: 1 });
-    expect(db.update).toHaveBeenCalledWith('invoices', 'square_invoice_id=eq.inv%3A1', { status: 'canceled' });
+  it('marks a draft deleted in Stripe as canceled', async () => {
+    const db = fakeDb([[{ stripe_invoice_id: 'in_1', status: 'draft' }]]);
+    const { api } = fakeStripe({});
+    expect(await refreshInvoices(['in_1'], { stripe: api, db })).toEqual({ checked: 1, changed: 1 });
+    expect(db.update).toHaveBeenCalledWith('invoices', 'stripe_invoice_id=eq.in_1', { status: 'canceled' });
   });
 
   it('rejects malformed invoice IDs', async () => {
-    const { api } = fakeSquare({});
-    await expect(refreshInvoices(['inv:1', 'bad)id'], { square: api, db: fakeDb([]) })).rejects.toMatchObject({ status: 400 });
+    const { api } = fakeStripe({});
+    await expect(refreshInvoices(['in_1', 'bad)id'], { stripe: api, db: fakeDb([]) })).rejects.toMatchObject({ status: 400 });
   });
 });

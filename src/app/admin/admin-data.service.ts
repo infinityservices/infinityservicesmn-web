@@ -123,24 +123,24 @@ export class AdminDataService {
     return unwrap(await query.order('due_date', { ascending: false, nullsFirst: false }));
   }
 
-  /** Creates a draft Square invoice for a project (nothing is emailed yet). */
+  /** Creates draft Stripe invoices for a project (nothing is emailed yet). */
   async createProjectInvoice(projectId: string, draft: InvoiceDraft): Promise<void> {
     await this.callApi('/api/project-invoice', { action: 'create', projectId, ...draft });
   }
 
-  /** Publishes a draft invoice; Square then emails it to the client. */
-  async sendInvoice(squareInvoiceId: string): Promise<void> {
-    await this.callApi('/api/project-invoice', { action: 'send', invoiceId: squareInvoiceId });
+  /** Finalizes a draft invoice; Stripe then emails it to the client. */
+  async sendInvoice(stripeInvoiceId: string): Promise<void> {
+    await this.callApi('/api/project-invoice', { action: 'send', invoiceId: stripeInvoiceId });
   }
 
-  /** Cancels a sent invoice in Square, or deletes a draft. */
-  async cancelInvoice(squareInvoiceId: string): Promise<void> {
-    await this.callApi('/api/project-invoice', { action: 'cancel', invoiceId: squareInvoiceId });
+  /** Voids a sent invoice in Stripe, or deletes a draft. */
+  async cancelInvoice(stripeInvoiceId: string): Promise<void> {
+    await this.callApi('/api/project-invoice', { action: 'cancel', invoiceId: stripeInvoiceId });
   }
 
-  /** Re-reads invoices from Square (every open one when no IDs are given). */
-  async refreshInvoices(squareInvoiceIds?: string[]): Promise<{ checked: number; changed: number }> {
-    return (await this.callApi('/api/project-invoice', { action: 'refresh', invoiceIds: squareInvoiceIds })) as {
+  /** Re-reads invoices from Stripe (every open one when no IDs are given). */
+  async refreshInvoices(stripeInvoiceIds?: string[]): Promise<{ checked: number; changed: number }> {
+    return (await this.callApi('/api/project-invoice', { action: 'refresh', invoiceIds: stripeInvoiceIds })) as {
       checked: number;
       changed: number;
     };

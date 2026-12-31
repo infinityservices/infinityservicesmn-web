@@ -48,17 +48,16 @@ A private admin area for leads, clients, projects and billing, lazy-loaded so pu
 3. In Supabase → Authentication → Sign In / Providers, turn **off** "Allow new users to sign up".
 4. Visit `/admin` and sign in.
 
-**Billing sync.** Square and Stripe stay the source of truth; webhooks mirror status into the admin.
+**Billing sync.** Stripe stays the source of truth; its webhook mirrors status into the admin. (Square is Infinity Farm's, not used here since Dec 2026; older Square invoice rows keep their `square_*` IDs.)
 
 | Webhook | Endpoint | Events | Vercel env vars |
 | --- | --- | --- | --- |
-| Square | `/api/square-webhook` | `invoice.created`, `invoice.published`, `invoice.updated`, `invoice.payment_made`, `invoice.canceled`, `invoice.refunded`, `invoice.scheduled_charge_failed` | `SQUARE_WEBHOOK_SIGNATURE_KEY`, `SQUARE_WEBHOOK_URL` (exactly the URL entered in Square) |
-| Stripe | `/api/stripe-webhook` | `customer.created`, `customer.updated`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` | `STRIPE_WEBHOOK_SECRET` |
+| Stripe | `/api/stripe-webhook` | `customer.created`, `customer.updated`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.created`, `invoice.updated`, `invoice.finalized`, `invoice.sent`, `invoice.paid`, `invoice.payment_succeeded`, `invoice.voided`, `invoice.marked_uncollectible`, `invoice.deleted` | `STRIPE_WEBHOOK_SECRET` |
 
-- Square invoices attach to the client with the same Square customer ID, or else the one client with the same email (which then records the ID). Unmatched invoices show under Billing → "Not linked to a client".
+- Stripe job invoices are saved when the admin created them or their customer is linked to a client, and attach to the client with the same Stripe customer ID. Subscription invoices are skipped.
 - Stripe subscriptions are saved only for customers linked to a client, so InfiniTrack/InfiniHerd subscriptions on the same Stripe account are ignored. A new Stripe customer whose email matches a client is linked automatically; otherwise paste the `cus_…` ID on the client page.
 
-**Invoicing a project.** On a client page, a project's **Invoice** button creates a *draft* Square invoice (`/api/project-invoice`): the quoted amount, split into a 50% deposit and 50% on completion for jobs of $500 or more. It finds or creates the client's Square customer by email and saves the ID on the client. Nothing reaches the client until **Send** is pressed under Billing, which publishes the invoice so Square emails it. Needs `SQUARE_ACCESS_TOKEN` (Square Developer dashboard → your app → Production → Access token) and optionally `SQUARE_LOCATION_ID` (defaults to the first active location) and `SQUARE_ENVIRONMENT=sandbox` for testing.
+**Invoicing a project.** On a client page, a project's **Invoice** button creates *draft* Stripe invoices (`/api/project-invoice`) for the quoted amount. Jobs of $500 or more are split into two invoices: a 50% deposit and a 50% balance, each with its own due date and **Send** button, so the balance can go out when the work is done. It finds or creates the client's Stripe customer by email and saves the `cus_…` ID on the client. Nothing reaches the client until **Send** is pressed, which finalizes the invoice so Stripe emails it with a pay link (card or bank). Needs `STRIPE_SECRET_KEY` (a restricted key with write access to Customers, Invoices and Invoice items is enough; use a sandbox key for testing).
 
 ## Database migrations
 
@@ -73,7 +72,7 @@ File names must keep the `<version>_<name>.sql` format, and new ones need a vers
 
 ## Client portal (`/portal`)
 
-Clients sign in with a magic link (no password) and see their own projects, invoices (drafts hidden) and support plan, with Square "Pay now" links. They never see notes, hosting notes, the activity log or other clients. Lazy-loaded like `/admin`.
+Clients sign in with a magic link (no password) and see their own projects, invoices (drafts hidden) and support plan, with Stripe "Pay now" links. They never see notes, hosting notes, the activity log or other clients. Lazy-loaded like `/admin`.
 
 **How access works.** `public.portal_members` lists which emails can see which client. Clients can't read any table directly; the page calls `portal_overview()`, a database function that returns only client-safe columns for the clients the signed-in email belongs to. Checks live in `supabase/tests/portal_access.sql`.
 

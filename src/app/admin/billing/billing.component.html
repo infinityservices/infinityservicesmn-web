@@ -1,13 +1,13 @@
 <div class="page-head">
   <div>
     <h1>Billing</h1>
-    <div class="muted page-sub">Mirrored from Square and Stripe. Make changes there; they show up here automatically.</div>
+    <div class="muted page-sub">Mirrored from Stripe. Make changes there; they show up here automatically.</div>
   </div>
   <div class="actions" style="margin: 0">
-    <button type="button" class="a-btn" (click)="refreshFromSquare()" [disabled]="refreshing()">
-      {{ refreshing() ? 'Checking Square…' : 'Refresh from Square' }}
+    <button type="button" class="a-btn" (click)="refreshFromStripe()" [disabled]="refreshing()">
+      {{ refreshing() ? 'Checking Stripe…' : 'Refresh from Stripe' }}
     </button>
-    <a class="a-btn" href="https://app.squareup.com/dashboard/invoices" target="_blank" rel="noopener">Square invoices</a>
+    <a class="a-btn" href="https://dashboard.stripe.com/invoices" target="_blank" rel="noopener">Stripe invoices</a>
     <a class="a-btn" href="https://dashboard.stripe.com/subscriptions" target="_blank" rel="noopener">Stripe subscriptions</a>
   </div>
 </div>
@@ -20,7 +20,7 @@
 }
 
 <section class="card">
-  <h2>Job invoices (Square)</h2>
+  <h2>Job invoices</h2>
   <div class="filters" role="group" aria-label="Filter invoices">
     @for (f of filters; track f.value) {
       <button type="button" class="chip-btn" [class.on]="filter() === f.value" (click)="filter.set(f.value)">
@@ -31,7 +31,7 @@
   @if (loading()) {
     <p class="empty">Loading…</p>
   } @else if (visible().length === 0) {
-    <p class="empty">No invoices here. New Square invoices appear once the webhook is connected. Use "Refresh from Square" to pick up changes made in Square.</p>
+    <p class="empty">No invoices here. Invoices you create from a project show up here. Use "Refresh from Stripe" to pick up changes made in Stripe.</p>
   } @else {
     <div class="table-wrap">
       <table class="a-table">
@@ -49,9 +49,9 @@
             <tr>
               <td>
                 @if (inv.public_url) {
-                  <a [href]="inv.public_url" target="_blank" rel="noopener">#{{ inv.invoice_number || inv.square_invoice_id }}</a>
+                  <a [href]="inv.public_url" target="_blank" rel="noopener">#{{ inv.invoice_number || 'Draft' }}</a>
                 } @else {
-                  #{{ inv.invoice_number || inv.square_invoice_id }}
+                  #{{ inv.invoice_number || 'Draft' }}
                 }
                 <div class="muted">{{ inv.title }}</div>
               </td>

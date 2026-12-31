@@ -63,12 +63,8 @@
           <textarea id="f-notes" name="notes" [(ngModel)]="form.notes"></textarea>
         </div>
         <div class="field">
-          <label for="f-square">Square customer ID</label>
-          <input id="f-square" name="square_customer_id" [(ngModel)]="form.square_customer_id" placeholder="Linked automatically by email" />
-        </div>
-        <div class="field">
           <label for="f-stripe">Stripe customer ID</label>
-          <input id="f-stripe" name="stripe_customer_id" [(ngModel)]="form.stripe_customer_id" placeholder="cus_…" />
+          <input id="f-stripe" name="stripe_customer_id" [(ngModel)]="form.stripe_customer_id" placeholder="Linked automatically when you invoice" />
         </div>
       </div>
       <div class="actions">
@@ -187,11 +183,11 @@
                           </div>
                           <div class="field full">
                             <label for="i-desc">Note on the invoice (optional)</label>
-                            <textarea id="i-desc" name="description" [(ngModel)]="invoiceDraft.description" placeholder="e.g. Booking page with Square Appointments, includes one round of changes"></textarea>
+                            <textarea id="i-desc" name="description" [(ngModel)]="invoiceDraft.description" placeholder="e.g. Booking page, includes one round of changes"></textarea>
                           </div>
                         </div>
                         <div class="actions">
-                          <button type="submit" class="a-btn primary" [disabled]="busy() || !invoiceDraft.amount">Create draft in Square</button>
+                          <button type="submit" class="a-btn primary" [disabled]="busy() || !invoiceDraft.amount">Create draft in Stripe</button>
                           <span class="muted">Nothing is emailed until you press Send.</span>
                         </div>
                       </form>
@@ -208,7 +204,7 @@
         <div class="page-head" style="margin-bottom: 8px">
           <h2 style="margin: 0">Billing</h2>
           @if (invoices().length) {
-            <button type="button" class="a-btn small" (click)="refreshFromSquare()" [disabled]="busy()">Refresh from Square</button>
+            <button type="button" class="a-btn small" (click)="refreshFromStripe()" [disabled]="busy()">Refresh from Stripe</button>
           }
         </div>
         @for (s of subscriptions(); track s.id) {
@@ -231,9 +227,9 @@
                 <tr>
                   <td>
                     @if (inv.public_url) {
-                      <a [href]="inv.public_url" target="_blank" rel="noopener">#{{ inv.invoice_number || inv.square_invoice_id }}</a>
+                      <a [href]="inv.public_url" target="_blank" rel="noopener">#{{ inv.invoice_number || 'Draft' }}</a>
                     } @else {
-                      #{{ inv.invoice_number || inv.square_invoice_id }}
+                      #{{ inv.invoice_number || 'Draft' }}
                     }
                     <div class="muted">{{ inv.title }}</div>
                   </td>
@@ -241,12 +237,12 @@
                   <td class="num">
                     @if (isOverdue(inv)) {
                       <span class="badge red">Overdue</span>
-                    } @else if (inv.status === 'draft') {
+                    } @else if (inv.status === 'draft' && inv.stripe_invoice_id) {
                       <button type="button" class="a-btn small primary" (click)="sendInvoice(inv)" [disabled]="busy()">Send</button>
                     } @else {
                       <span class="badge" [class.green]="inv.status === 'paid'">{{ inv.status }}</span>
                     }
-                    @if (isCancelable(inv)) {
+                    @if (isCancelable(inv) && inv.stripe_invoice_id) {
                       <div class="invoice-state">
                         <button type="button" class="link-btn" (click)="cancelInvoice(inv)" [disabled]="busy()">
                           {{ inv.status === 'draft' ? 'Delete draft' : 'Cancel' }}

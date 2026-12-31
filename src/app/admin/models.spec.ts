@@ -94,7 +94,7 @@ describe('project invoice helpers', () => {
   });
 
   it('ignores canceled invoices when finding a project invoice', () => {
-    const base = { square_invoice_id: 'x', project_id: 'p1' } as Invoice;
+    const base = { stripe_invoice_id: 'in_x', project_id: 'p1' } as Invoice;
     expect(openInvoiceFor('p1', [{ ...base, status: 'canceled' }])).toBeUndefined();
     expect(openInvoiceFor('p1', [{ ...base, status: 'draft' }])?.status).toBe('draft');
   });

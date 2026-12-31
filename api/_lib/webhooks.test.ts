@@ -1,7 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { handleSquareEvent, invoiceRow, verifySquareSignature } from './square';
-import { handleStripeEvent, subscriptionRow, verifyStripeSignature } from './stripe';
+import {
+  INVOICE_SOURCE,
+  formEncode,
+  handleStripeEvent,
+  stripeInvoiceRow,
+  subscriptionRow,
+  verifyStripeSignature,
+} from './stripe';
 import type { SupabaseRest } from './supabase-rest';
 
 function fakeDb(selectResults: unknown[][] = []) {
@@ -34,21 +40,6 @@ describe('verifyStripeSignature', () => {
 
   it('rejects a missing header', () => {
     expect(verifyStripeSignature(body, undefined, secret, now)).toBe(false);
-  });
-});
-
-describe('verifySquareSignature', () => {
-  const key = 'sq_key';
-  const url = 'https://www.infinityservicesmn.com/api/square-webhook';
-  const body = '{"type":"invoice.paid"}';
-  const sig = createHmac('sha256', key).update(url + body).digest('base64');
-
-  it('accepts a valid signature', () => {
-    expect(verifySquareSignature(body, sig, key, url)).toBe(true);
-  });
-
-  it('rejects a signature made for a different URL', () => {
-    expect(verifySquareSignature(body, sig, key, url + '/')).toBe(false);
   });
 });
 
@@ -113,75 +104,96 @@ describe('handleStripeEvent', () => {
   });
 });
 
-describe('invoiceRow', () => {
-  it('sums payment requests and uses the last due date', () => {
-    const row = invoiceRow({
-      id: 'inv_1',
-      invoice_number: '000012',
-      status: 'UNPAID',
-      primary_recipient: { customer_id: 'C1', given_name: 'Jane', family_name: 'Doe', email_address: 'j@x.co' },
-      payment_requests: [
-        { due_date: '2026-11-10', computed_amount_money: { amount: 25000 } },
-        { due_date: '2026-12-10', computed_amount_money: { amount: 25000 } },
-      ],
-    });
-    expect(row).toMatchObject({
-      square_invoice_id: 'inv_1',
-      square_customer_id: 'C1',
-      recipient_name: 'Jane Doe',
-      amount: 500,
-      status: 'unpaid',
-      due_date: '2026-12-10',
-      paid_at: null,
-    });
+describe('formEncode', () => {
+  it('nests objects and arrays the way Stripe expects', () => {
+    expect(decodeURIComponent(formEncode({ a: 1, m: { k: 'v' }, l: ['x'], skip: undefined }))).toBe(
+      'a=1&m[k]=v&l[0]=x',
+    );
   });
 });
 
-describe('handleSquareEvent', () => {
-  const event = {
-    type: 'invoice.payment_made',
-    data: {
-      object: {
-        invoice: {
-          id: 'inv_1',
-          status: 'PAID',
-          updated_at: '2026-11-04T10:00:00Z',
-          primary_recipient: { customer_id: 'C1', email_address: 'j@x.co' },
-        },
-      },
-    },
-  };
+describe('stripeInvoiceRow', () => {
+  it('maps a Stripe invoice to an invoices row', () => {
+    const row = stripeInvoiceRow({
+      id: 'in_1',
+      customer: 'cus_1',
+      customer_name: 'Jane Doe',
+      customer_email: 'j@x.co',
+      number: 'ABC-0001',
+      status: 'open',
+      amount_paid: 0,
+      total: 40000,
+      due_date: 1_796_000_000,
+      hosted_invoice_url: 'https://invoice.stripe.com/i/x',
+      metadata: { title: 'Website (50% deposit)' },
+    });
+    expect(row).toMatchObject({
+      stripe_invoice_id: 'in_1',
+      stripe_customer_id: 'cus_1',
+      invoice_number: 'ABC-0001',
+      title: 'Website (50% deposit)',
+      recipient_name: 'Jane Doe',
+      amount: 400,
+      status: 'unpaid',
+      paid_at: null,
+      public_url: 'https://invoice.stripe.com/i/x',
+    });
+    expect(row.due_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
 
-  it('attaches to the client with the same Square customer ID', async () => {
+  it.each([
+    [{ status: 'open', amount_paid: 100 }, 'partially_paid'],
+    [{ status: 'void' }, 'canceled'],
+    [{ status: 'uncollectible' }, 'failed'],
+    [{ status: 'draft' }, 'draft'],
+  ])('maps %o to %s', (over, status) => {
+    expect(stripeInvoiceRow({ id: 'in_1', ...over }).status).toBe(status);
+  });
+
+  it('records when it was paid', () => {
+    const row = stripeInvoiceRow({ id: 'in_1', status: 'paid', status_transitions: { paid_at: 1_800_000_000 } });
+    expect(row.paid_at).toBe(new Date(1_800_000_000_000).toISOString());
+  });
+});
+
+describe('handleStripeEvent (invoices)', () => {
+  const invoice = (over: Record<string, unknown> = {}) => ({
+    type: 'invoice.paid',
+    data: { object: { id: 'in_1', object: 'invoice', customer: 'cus_1', status: 'paid', ...over } },
+  });
+
+  it('attaches to the client with the same Stripe customer ID', async () => {
     const db = fakeDb([[{ id: 'client-1' }]]);
-    await handleSquareEvent(event, db as unknown as SupabaseRest);
+    expect(await handleStripeEvent(invoice(), db as unknown as SupabaseRest)).toBe('saved');
     expect(db.upsert).toHaveBeenCalledWith(
       'invoices',
-      expect.objectContaining({ client_id: 'client-1', status: 'paid', paid_at: '2026-11-04T10:00:00Z' }),
-      'square_invoice_id',
+      expect.objectContaining({ client_id: 'client-1', status: 'paid' }),
+      'stripe_invoice_id',
     );
   });
 
-  it('falls back to email and records the Square customer ID on the client', async () => {
-    const db = fakeDb([[], [{ id: 'client-2', square_customer_id: null }]]);
-    await handleSquareEvent(event, db as unknown as SupabaseRest);
-    expect(db.update).toHaveBeenCalledWith('clients', 'id=eq.client-2', { square_customer_id: 'C1' });
-    expect(db.upsert).toHaveBeenCalledWith(
-      'invoices',
-      expect.objectContaining({ client_id: 'client-2' }),
-      'square_invoice_id',
-    );
-  });
-
-  it('saves unmatched invoices without a client_id', async () => {
-    const db = fakeDb([[], []]);
-    await handleSquareEvent(event, db as unknown as SupabaseRest);
+  it('saves admin-made invoices without a client_id when the customer is unlinked', async () => {
+    const db = fakeDb([[]]);
+    await handleStripeEvent(invoice({ metadata: { source: INVOICE_SOURCE } }), db as unknown as SupabaseRest);
     const row = db.upsert.mock.calls[0][1] as Record<string, unknown>;
     expect(row).not.toHaveProperty('client_id');
   });
 
-  it('ignores non-invoice events', async () => {
+  it('ignores other products\' invoices for unlinked customers', async () => {
+    const db = fakeDb([[]]);
+    expect(await handleStripeEvent(invoice(), db as unknown as SupabaseRest)).toBe('ignored');
+    expect(db.upsert).not.toHaveBeenCalled();
+  });
+
+  it('ignores subscription invoices', async () => {
+    const db = fakeDb([[{ id: 'client-1' }]]);
+    const event = invoice({ parent: { subscription_details: { subscription: 'sub_1' } } });
+    expect(await handleStripeEvent(event, db as unknown as SupabaseRest)).toBe('ignored');
+  });
+
+  it('marks deleted drafts canceled', async () => {
     const db = fakeDb();
-    expect(await handleSquareEvent({ type: 'payment.created' }, db as unknown as SupabaseRest)).toBe('ignored');
+    await handleStripeEvent({ type: 'invoice.deleted', data: { object: { id: 'in_1' } } }, db as unknown as SupabaseRest);
+    expect(db.update).toHaveBeenCalledWith('invoices', 'stripe_invoice_id=eq.in_1', { status: 'canceled' });
   });
 });
